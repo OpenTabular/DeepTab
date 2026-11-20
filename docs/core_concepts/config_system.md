@@ -421,7 +421,7 @@ trainer_config = TrainerConfig(
 | `shuffle`  | `True`  | Shuffle training-loader rows. Does not control the validation split.                                       |
 | `stratify` | `True`  | Stratify the split on `y` so train and validation keep the same class proportions. Ignored for regression. |
 
-The seed for the split comes from the estimator's `random_state` (or the `random_state` you pass to `fit()`), so the same seed always reproduces the same partition.
+The seed for the split comes from the estimator's `random_state` (or the `random_state` you pass to `fit()` or `build_model()`), so the same seed always reproduces the same partition. When neither is set, the split is unseeded and differs between calls.
 
 ```{important}
 `stratify` applies to classification only. A continuous regression target cannot be stratified, so the flag is ignored there. With `stratify=True` (the default) a classification split keeps the class balance of the full set; set `stratify=False` to draw a purely random split, which is useful for very small or rare-class datasets where stratification would otherwise fail.

@@ -127,7 +127,7 @@ class _FitMixin:
         embeddings=None,
         embeddings_val=None,
         num_classes: int | None = None,
-        random_state: int | None = 101,
+        random_state: int | None = None,
         batch_size: int = 128,
         shuffle: bool = True,
         stratify: bool = True,
@@ -149,6 +149,10 @@ class _FitMixin:
         self._mark_unfitted()
         if dataloader_kwargs is None:
             dataloader_kwargs = {}
+        # Resolve the seed as fit() does: an explicit argument wins over the
+        # random_state fixed at construction time; both unset stays unseeded.
+        if random_state is None:
+            random_state = self.random_state
 
         # When trainer_config is active, use its values for lr / weight_decay / scheduler
         if self.trainer_config is not None:
