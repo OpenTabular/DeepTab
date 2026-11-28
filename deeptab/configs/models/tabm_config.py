@@ -18,7 +18,9 @@ class TabMConfig(BaseModelConfig):
     dropout : float, default=0.5
         Dropout rate for regularization.
     norm : str | None, default=None
-        Normalization method to be used, if any.
+        Normalization method to be used, if any. ``"InstanceNorm"`` and
+        ``"GroupNorm"`` are rejected because they would compute statistics
+        across ensemble members and couple their predictions.
     use_glu : bool, default=False
         Whether to use Gated Linear Units (GLU) in the model.
     ensemble_size : int, default=32
@@ -30,7 +32,9 @@ class TabMConfig(BaseModelConfig):
     ensemble_bias : bool, default=True
         Whether to use a unique bias term for each ensemble member.
     scaling_init : Literal['ones', 'random-signs', 'normal'], default='ones'
-        Initialization method for scaling weights.
+        Initialization of the ensemble scaling factors: ``'ones'`` sets them
+        to 1, ``'random-signs'`` draws each from {-1, +1} with equal
+        probability, and ``'normal'`` draws them from N(0, 1).
     average_ensembles : bool, default=False
         Whether to average the outputs of the ensembles.
     model_type : Literal['mini', 'full'], default='mini'

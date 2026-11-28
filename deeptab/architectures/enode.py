@@ -1,11 +1,11 @@
 import numpy as np
 import torch
-import torch.nn as nn
 
 from deeptab.core import BaseModel, get_feature_dimensions
 from deeptab.nn.blocks.common import EmbeddingLayer
 from deeptab.nn.blocks.mlp import MLPhead
 from deeptab.nn.blocks.node import ENODEDenseBlock as DenseBlock
+from deeptab.nn.normalization import get_normalization_layer
 
 from ..configs.models.enode_config import ENODEConfig
 
@@ -16,10 +16,9 @@ class ENODE(BaseModel):
 
     Parameters
     ----------
-    cat_feature_info : dict
-        Dictionary containing information about categorical features, including their names and dimensions.
-    num_feature_info : dict
-        Dictionary containing information about numerical features, including their names and dimensions.
+    feature_information : tuple
+        A tuple containing feature information for numerical, categorical, and
+        embedding features.
     num_classes : int, optional
         The number of output classes or target dimensions for regression, by default 1.
     config : ENODEConfig, optional
@@ -30,10 +29,6 @@ class ENODE(BaseModel):
 
     Attributes
     ----------
-    cat_feature_info : dict
-        Stores categorical feature information.
-    num_feature_info : dict
-        Stores numerical feature information.
     use_embeddings : bool
         Flag indicating if embeddings should be used for categorical and numerical features.
     embedding_layer : EmbeddingLayer, optional
@@ -82,12 +77,13 @@ class ENODE(BaseModel):
             flatten_output=True,
         )
 
-        self.tabular_head = nn.Sequential(
-            nn.Linear(self.hparams.d_model, self.hparams.d_model),
-            nn.ReLU(),
-            nn.Dropout(self.hparams.head_dropout),
-            nn.Linear(self.hparams.d_model, num_classes),
+        self.tabular_head = MLPhead(
+            input_dim=self.hparams.d_model,
+            config=config,
+            output_dim=num_classes,
         )
+
+        self.norm_f = get_normalization_layer(config)
 
     def forward(self, *data):
         """Forward pass through the NODE model.
@@ -109,5 +105,7 @@ class ENODE(BaseModel):
 
         x = self.block(x).squeeze(-1)
         x = x.mean(axis=1)
+        if self.norm_f is not None:
+            x = self.norm_f(x)
         x = self.tabular_head(x)
         return x

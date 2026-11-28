@@ -184,12 +184,13 @@ Observability is entirely opt-in. An estimator created **without** an `Observabi
 exactly as before and emits no events. There is no run directory, no `config.yaml`, and no event
 log. This is why notebooks stay quiet by default.
 
-The only artifact a plain `fit()` leaves behind is the Lightning checkpoint that restores the best
-weights. We point its `default_root_dir` at our scratch folder so it does not clutter the working
-directory.
+The only artifact a plain `fit()` leaves behind is the checkpoint that restores the best weights.
+Without an `ObservabilityConfig` it is written to `model_checkpoints/<timestamp>_<run_id>/` under the
+current working directory (Lightning's `default_root_dir` does not move it), so we pass an explicit
+`checkpoint_path` to keep it in our scratch folder.
 
 ```python
-baseline = train(default_root_dir=str(WORKDIR / "01_no_observability"))
+baseline = train(checkpoint_path=str(WORKDIR / "01_no_observability" / "checkpoints"))
 print("Fitted:", type(baseline).__name__)
 print("Test accuracy:", round((baseline.predict(X_test) == y_test).mean(), 3))
 
@@ -255,7 +256,7 @@ print((run / "summary.json").read_text())
   "n_params": 78273,
   "n_samples": 640,
   "best_val_loss": 0.6822827458381653,
-  "best_epoch": null,
+  "best_epoch": 4,
   "n_epochs_run": 5,
   "duration_min": 0.0058
 }
@@ -297,7 +298,7 @@ for level in (1, 2, 3):
 ===================== verbosity = 1 =====================
 2026-06-13 09:46:39 [info] run=f67d60c0  fit.started       model=MLPClassifier  samples=640  features=8  seed=42
 2026-06-13 09:46:39 [info] run=f67d60c0  model.created     backbone=MLP  params=78_273  num=8  cat=0  duration_min=0.0000
-2026-06-13 09:46:39 [info] run=f67d60c0  train.completed   best_epoch=null  best_val_loss=0.6823  epochs_run=5  duration_min=0.0061
+2026-06-13 09:46:39 [info] run=f67d60c0  train.completed   best_epoch=4  best_val_loss=0.6823  epochs_run=5  duration_min=0.0061
 2026-06-13 09:46:39 [info] run=f67d60c0  fit.completed     status=success  model=MLPClassifier  params=78_273  best_val_loss=0.6823  duration_min=0.0069
 
 ===================== verbosity = 2 =====================
@@ -305,7 +306,7 @@ for level in (1, 2, 3):
 2026-06-13 09:46:39 [info] run=d5d96374  data.created      train=512  val=128  num=8  cat=0  val_size=0.2000  duration_min=0.0004
 2026-06-13 09:46:39 [info] run=d5d96374  model.created     backbone=MLP  params=78_273  num=8  cat=0  duration_min=0.0000
 2026-06-13 09:46:39 [info] run=d5d96374  train.started     epochs=5  batch=128  lr=null  optimizer=Adam  patience=2  val_size=0.2000
-2026-06-13 09:46:40 [info] run=d5d96374  train.completed   best_epoch=null  best_val_loss=0.6823  epochs_run=5  duration_min=0.0051
+2026-06-13 09:46:40 [info] run=d5d96374  train.completed   best_epoch=4  best_val_loss=0.6823  epochs_run=5  duration_min=0.0051
 2026-06-13 09:46:40 [info] run=d5d96374  fit.completed     status=success  model=MLPClassifier  params=78_273  best_val_loss=0.6823  duration_min=0.0057
 ```
 
@@ -581,8 +582,9 @@ show_tree(WORKDIR / "09_logger_only", "09_logger_only/   (no csv/, logger was ig
 
 Any keyword argument `fit()` does not recognise is forwarded to `pl.Trainer`, and an explicit
 `logger=` overrides DeepTab's default. This is the lightest-weight option: no `ObservabilityConfig`
-at all, just your logger driving training. There is no DeepTab run directory in this mode, only
-whatever your logger writes.
+at all, just your logger driving training. There is no DeepTab run directory in this mode: besides
+whatever your logger writes, only the checkpoint is saved, which we again keep in the scratch folder
+with `checkpoint_path`.
 
 ```python
 direct = MLPClassifier(trainer_config=TRAINER, random_state=42)
@@ -591,12 +593,15 @@ with focused_output():
         X_train, y_train,
         enable_progress_bar=False,
         logger=CSVLogger(save_dir=str(WORKDIR / "10_direct_logger"), name="mlp"),
+        checkpoint_path=str(WORKDIR / "10_direct_logger" / "checkpoints"),
     )
 show_tree(WORKDIR / "10_direct_logger", "10_direct_logger/")
 ```
 
 ```text
 10_direct_logger/
+    checkpoints/
+        best_model.ckpt
     mlp/
         version_0/
             hparams.yaml
@@ -631,7 +636,7 @@ sink = CollectingSink()
 model = MLPClassifier(trainer_config=TRAINER, random_state=42)
 model._event_logger = sink   # attach a custom in-process event consumer
 with focused_output():
-    model.fit(X_train, y_train, enable_progress_bar=False, default_root_dir=str(WORKDIR / "11_custom_sink"))
+    model.fit(X_train, y_train, enable_progress_bar=False, checkpoint_path=str(WORKDIR / "11_custom_sink"))
 
 print("Captured events:")
 for record in sink.events:
@@ -644,7 +649,7 @@ Captured events:
   data.created -> {'run_id': '0f1c8c6a', 'n_train': 512, 'n_val': 128, 'n_num_features': 8, 'n_cat_features': 0, 'val_size': 0.2, 'duration_min': 0.0004}
   model.created -> {'run_id': '0f1c8c6a', 'backbone': 'MLP', 'n_params': 78273, 'n_num_features': 8, 'n_cat_features': 0, 'duration_min': 0.0}
   train.started -> {'run_id': '0f1c8c6a', 'max_epochs': 5, 'batch_size': 128, 'lr': None, 'optimizer': 'Adam', 'patience': 2, 'val_size': 0.2}
-  train.completed -> {'run_id': '0f1c8c6a', 'best_epoch': None, 'best_val_loss': 0.6822827458381653, 'n_epochs_run': 5, 'duration_min': 0.0051}
+  train.completed -> {'run_id': '0f1c8c6a', 'best_epoch': 4, 'best_val_loss': 0.6822827458381653, 'n_epochs_run': 5, 'duration_min': 0.0051}
   fit.completed -> {'run_id': '0f1c8c6a', 'status': 'success', 'model_class': 'MLPClassifier', 'n_params': 78273, 'best_val_loss': 0.6822827458381653, 'duration_min': 0.0056}
 ```
 

@@ -34,7 +34,7 @@ features -> Conv1d feature interaction -> NeuralDecisionTree x n_ensembles -> we
 
 ## Implementation Notes
 
-The first tree receives the full input dimension. Remaining trees receive randomly sampled prefix dimensions. Tree depths are sampled with `np.random.randint(min_depth, max_depth)`, so the upper bound is exclusive: with the defaults `min_depth=4` and `max_depth=16`, sampled depths range from 4 to 15 (inclusive). Temperatures are jittered around the configured `temperature`.
+The first tree receives the full input dimension. Remaining trees receive randomly sampled prefix dimensions. Tree depths are sampled with `np.random.randint(min_depth, max_depth)`, so the upper bound is exclusive: with the defaults `min_depth=4` and `max_depth=16`, sampled depths range from 4 to 15 (inclusive). `max_depth` must therefore be greater than `min_depth`; use `max_depth=min_depth + 1` for a fixed depth. Temperatures are jittered around the configured `temperature`.
 
 `penalty_forward` returns `(prediction, penalty_factor * penalty)`, which can be used by the training module when penalty-aware training is enabled.
 
@@ -53,7 +53,7 @@ model = NDTFClassifier(
         node_sampling=0.3,
         lamda=0.3,
     ),
-    preprocessing_config=PreprocessingConfig(numerical_preprocessing="standardization"),
+    preprocessing_config=PreprocessingConfig(numerical_method="standardization"),
     trainer_config=TrainerConfig(lr=1e-3, batch_size=256, max_epochs=100),
     random_state=101,
 )
@@ -72,6 +72,10 @@ Key settings:
 ## When To Use
 
 Use NDTF when you need a neural forest-style model with explicit ensemble aggregation. It can be sensitive to random tree construction, so set `random_state` and evaluate multiple seeds for research reporting.
+
+```{note}
+The per-tree input dimensions, depths, and temperatures are only randomized once, when a model is first constructed. `save()` persists the values that were actually generated, so `load()` rebuilds the same tree shapes rather than sampling a new forest.
+```
 
 ## References
 

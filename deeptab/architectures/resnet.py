@@ -2,7 +2,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from deeptab.core import BaseModel, get_feature_dimensions
+from deeptab.core import BaseModel, concat_features, get_feature_dimensions
 from deeptab.nn.blocks.common import EmbeddingLayer
 from deeptab.nn.blocks.resnet import ResidualBlock
 
@@ -15,10 +15,9 @@ class ResNet(BaseModel):
 
     Parameters
     ----------
-    cat_feature_info : dict
-        Dictionary containing information about categorical features, including their names and dimensions.
-    num_feature_info : dict
-        Dictionary containing information about numerical features, including their names and dimensions.
+    feature_information : tuple
+        A tuple containing feature information for numerical, categorical, and
+        embedding features.
     num_classes : int, optional
         The number of output classes or target dimensions for regression, by default 1.
     config : ResNetConfig, optional
@@ -31,10 +30,6 @@ class ResNet(BaseModel):
     ----------
     layer_sizes : list of int
         List specifying the number of units in each layer of the ResNet.
-    cat_feature_info : dict
-        Stores categorical feature information.
-    num_feature_info : dict
-        Stores numerical feature information.
     activation : callable
         Activation function used in the residual blocks.
     use_embeddings : bool
@@ -72,30 +67,31 @@ class ResNet(BaseModel):
                 *feature_information,
                 config=config,
             )
-            input_dim = np.sum([len(info) * self.hparams.d_model for info in feature_information])
+            input_dim = int(np.sum([len(info) * self.hparams.d_model for info in feature_information]))
         else:
             input_dim = get_feature_dimensions(*feature_information)
 
         self.initial_layer = nn.Linear(input_dim, self.hparams.layer_sizes[0])
 
+        # Block i maps layer_sizes[i] to layer_sizes[i + 1]. Once the width
+        # schedule is exhausted, later blocks stay at the final width, and the
+        # output layer reads whatever width the last block produces.
+        layer_sizes = self.hparams.layer_sizes
+        width = layer_sizes[0]
         self.blocks = nn.ModuleList()
         for i in range(self.hparams.num_blocks):
-            input_dim = self.hparams.layer_sizes[i]
-            output_dim = (
-                self.hparams.layer_sizes[i + 1]
-                if i + 1 < len(self.hparams.layer_sizes)
-                else self.hparams.layer_sizes[-1]
-            )
+            output_dim = layer_sizes[min(i + 1, len(layer_sizes) - 1)]
             block = ResidualBlock(
-                input_dim,
+                width,
                 output_dim,
                 self.hparams.activation,
                 self.hparams.norm,
                 self.hparams.dropout,
             )
             self.blocks.append(block)
+            width = output_dim
 
-        self.output_layer = nn.Linear(self.hparams.layer_sizes[-1], num_classes)
+        self.output_layer = nn.Linear(width, num_classes)
 
     def forward(self, *data):
         """Forward pass of the ResNet model.
@@ -115,7 +111,7 @@ class ResNet(BaseModel):
             B, S, D = x.shape
             x = x.reshape(B, S * D)
         else:
-            x = torch.cat([t for tensors in data for t in tensors], dim=1)
+            x = concat_features(data)
 
         x = self.initial_layer(x)
         for block in self.blocks:

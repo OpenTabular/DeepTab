@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 
-from deeptab.core import BaseModel, get_feature_dimensions
+from deeptab.core import BaseModel, concat_features, get_feature_dimensions
 from deeptab.nn.blocks.common import LayerNorm
 from deeptab.nn.blocks.mamba import Mamba, MambaOriginal
 from deeptab.nn.blocks.mlp import MLPhead
@@ -16,10 +16,9 @@ class MambaTab(BaseModel):
 
     Parameters
     ----------
-    cat_feature_info : dict
-        Dictionary containing information about categorical features, including their names and dimensions.
-    num_feature_info : dict
-        Dictionary containing information about numerical features, including their names and dimensions.
+    feature_information : tuple
+        A tuple containing feature information for numerical, categorical, and
+        embedding features.
     num_classes : int, optional
         The number of output classes or target dimensions for regression, by default 1.
     config : MambaTabConfig, optional
@@ -30,10 +29,6 @@ class MambaTab(BaseModel):
 
     Attributes
     ----------
-    cat_feature_info : dict
-        Stores categorical feature information.
-    num_feature_info : dict
-        Stores numerical feature information.
     initial_layer : nn.Linear
         Linear layer for the initial transformation of concatenated feature embeddings.
     norm_f : LayerNorm
@@ -99,7 +94,7 @@ class MambaTab(BaseModel):
         torch.Tensor
             Output tensor.
         """
-        x = torch.cat([t for tensors in data for t in tensors], dim=1)
+        x = concat_features(data)
 
         x = self.initial_layer(x)
         if self.axis == 1:
@@ -110,6 +105,7 @@ class MambaTab(BaseModel):
 
         x = self.norm_f(x)
         x = self.embedding_activation(x)
+        x = self.mamba(x)
         if self.axis == 1:
             x = x.squeeze(1)
         else:

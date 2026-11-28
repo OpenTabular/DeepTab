@@ -1,6 +1,7 @@
 name: Docs
 
 on:
+  workflow_call:
   workflow_dispatch:
   pull_request:
     # Only run on PRs that touch docs-related files to keep checks fast.
@@ -20,8 +21,11 @@ on:
       - "v*"
 
 concurrency:
-  group: docs-${{ github.head_ref || github.ref }}
+  group: docs-${{ github.workflow }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   build-docs:
@@ -35,6 +39,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y pandoc
 
       - name: Set up Python
+        id: setup-python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -49,7 +54,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .venv
-          key: venv-docs-${{ runner.os }}-3.12-${{ hashFiles('poetry.lock') }}
+          key: venv-docs-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('poetry.lock') }}
 
       - name: Install package and docs dependencies
         run: poetry install --with docs

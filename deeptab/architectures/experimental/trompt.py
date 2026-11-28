@@ -61,9 +61,7 @@ class Trompt(BaseModel):
         self.cells = nn.ModuleList(TromptCell(feature_information, config) for _ in range(config.n_cycles))
         self.decoder = TromptDecoder(config.d_model, num_classes)
         self.init_rec = nn.Parameter(torch.empty(config.P, config.d_model))
-        # Matches the prompt-embedding initialisation in ImportanceGetter; without
-        # it the parameter keeps whatever torch.empty returned (NaNs in CI).
-        torch.nn.init.normal_(self.init_rec, std=0.01)
+        nn.init.normal_(self.init_rec, std=0.01)
         self.n_cycles = config.n_cycles
 
     def forward(self, *data):
@@ -79,7 +77,11 @@ class Trompt(BaseModel):
         Tensor
             The output predictions of the model.
         """
-        O = self.init_rec.unsqueeze(0).repeat(data[0][0].shape[0], 1, 1)  # noqa: E741
+        # The prompt records are repeated once per row. Any feature group may be
+        # empty (e.g. a categorical-only table has no numerical tensors), so the
+        # batch size comes from the first tensor of whichever group is present.
+        batch_size = next(tensor.shape[0] for group in data if group for tensor in group)
+        O = self.init_rec.unsqueeze(0).repeat(batch_size, 1, 1)  # noqa: E741
         outputs = []
 
         for i in range(self.n_cycles):
@@ -88,6 +90,8 @@ class Trompt(BaseModel):
             # print(self.tdown(O).shape)
             outputs.append(self.decoder(O))
 
-        out = torch.stack(outputs, dim=1).squeeze(-1)
+        out = torch.stack(outputs, dim=1)
+        if not getattr(self.hparams, "lss", False):
+            out = out.squeeze(-1)
         # preds = out.mean(dim=1)
         return out

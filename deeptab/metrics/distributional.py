@@ -11,8 +11,8 @@ output of the distribution's ``forward()`` method -- i.e. parameters *after*
 transforms such as ``softplus`` have been applied to guarantee positivity.
 For a Normal distribution model this looks like ``[[mean_0, std_0], ...]``.
 
-:class:`NegativeLogLikelihood` is the only class here with ``needs_raw = True``.
-It calls ``distribution.compute_loss()`` directly, which applies the
+:class:`NegativeLogLikelihood` and :class:`LogScore` use ``needs_raw = True``.
+Both call ``distribution.compute_loss()``, which applies the
 parameter transforms *internally*.  Passing already-transformed values would
 double-transform them and give wrong results.
 
@@ -152,6 +152,11 @@ class NegativeLogLikelihood(DeepTabMetric):
         import torch
 
         y_true_t = torch.tensor(np.asarray(y_true, dtype=np.float32))
+        if y_true_t.ndim == 2 and y_true_t.shape[1] == 1:
+            # Column-vector targets, as passed by the training loop, would
+            # otherwise broadcast against the batch of distributions into an
+            # (N, N) grid of log-probabilities.
+            y_true_t = y_true_t.squeeze(1)
         y_pred_t = torch.tensor(np.asarray(y_pred, dtype=np.float32))
         with torch.no_grad():
             loss = self.distribution.compute_loss(y_pred_t, y_true_t)
@@ -186,52 +191,110 @@ class LogScore(DeepTabMetric):
         return f"LogScore(distribution={self._nll.distribution!r})"
 
 
+def _lognormal_crps(y: np.ndarray, loc: np.ndarray, scale: np.ndarray) -> np.ndarray:
+    """Closed-form CRPS of a log-normal predictive distribution (Baran & Lerch, 2015).
+
+    ``loc`` and ``scale`` are the mean and standard deviation of ``log(X)``.
+    Observations ``y <= 0`` lie below the support, where the CRPS reduces to
+    ``E[X] - y - E|X - X'| / 2``.
+    """
+    from scipy.stats import norm
+
+    mean = np.exp(loc + scale**2 / 2.0)
+    half_spread = mean * (2.0 * norm.cdf(scale / np.sqrt(2.0)) - 1.0)
+    positive = y > 0
+    z = (np.log(np.where(positive, y, 1.0)) - loc) / scale
+    inside = y * (2.0 * norm.cdf(z) - 1.0) - 2.0 * mean * (norm.cdf(z - scale) + norm.cdf(scale / np.sqrt(2.0)) - 1.0)
+    below = mean - y - half_spread
+    return np.where(positive, inside, below)
+
+
 class CRPS(DeepTabMetric):
     """Continuous Ranked Probability Score (CRPS) for univariate distributions.
 
-    Uses vectorised ``properscoring`` routines when available.  Falls back to
-    a pure-NumPy energy-form approximation when ``properscoring`` is not
-    installed.
+    Uses the closed-form log-normal CRPS for ``lognormal`` and, when
+    available, vectorised Gaussian ``properscoring`` routines for the other
+    supported parameter layouts. Otherwise returns a mean absolute error
+    fallback without estimating predictive spread from observed targets.
 
     Expected ``y_pred`` format (2-D array, columns are distribution parameters):
 
-    * **Normal / StudentT / LogNormal / JohnsonSU** — ``[loc, scale]``
-    * All other families — ``[mean, ...]``; CRPS is approximated from the
-      predicted mean only (less informative).
+    * **Normal / LogNormal**: ``[loc, scale]``
+    * **StudentT**: ``[df, loc, scale]``
+    * **JohnsonSU**: ``[skew, shape, loc, scale]``
+    * **Mixture of Gaussians**: ``[weights..., means..., scales...]``
+        * All other families: ``[mean, ...]``; returns mean absolute error of
+            the first predicted column.
 
-    For the ``normal`` family, the exact Gaussian CRPS is computed.
+    With ``properscoring`` installed, the exact Gaussian CRPS is computed for
+    ``normal``. Student-T and Johnson SU use a Gaussian location/scale
+    approximation, and mixtures use a moment-matched Gaussian. Without that
+    dependency, these families fall back to mean absolute error. ``lognormal``
+    always uses the exact closed-form log-normal CRPS, where ``loc`` and
+    ``scale`` are the mean and standard deviation of ``log(y)``.
+
+    Notes
+    -----
+    The mean absolute error fallback is a point-forecast score, not a score
+    of the full predictive distribution. It remains exposed under the
+    ``"crps"`` metric name for compatibility. For unsupported family layouts,
+    supply a predicted mean in the first column rather than raw family parameters.
 
     Parameters
     ----------
     family : str, optional
         Distribution family key (e.g. ``"normal"``, ``"studentt"``).
-        When provided, enables family-specific CRPS formulas.
+        Selects the parameter layout and approximation.
+    loc_col, scale_col : int, optional
+        Override the family's location and scale column indices.
     """
 
     name = "crps"
     higher_is_better = False
 
-    def __init__(self, family: str = "normal") -> None:
+    def __init__(
+        self,
+        family: str = "normal",
+        loc_col: int | None = None,
+        scale_col: int | None = None,
+    ) -> None:
         self.family = family
+        self.loc_col = loc_col
+        self.scale_col = scale_col
 
     def __call__(self, y_true: np.ndarray, y_pred: np.ndarray) -> float:
         y_true = np.asarray(y_true, dtype=float).ravel()
         y_pred = np.asarray(y_pred, dtype=float)
 
+        if self.family == "lognormal":
+            loc = _col(y_pred, self.loc_col if self.loc_col is not None else 0)
+            scale = np.clip(_col(y_pred, self.scale_col if self.scale_col is not None else 1), 1e-9, None)
+            return float(np.mean(_lognormal_crps(y_true, loc, scale)))
+        if self.family in ("normal", "studentt", "johnsonsu"):
+            default_columns = {"studentt": (1, 2), "johnsonsu": (2, 3)}
+            loc_col, scale_col = default_columns.get(self.family, (0, 1))
+            loc = _col(y_pred, self.loc_col if self.loc_col is not None else loc_col)
+            scale = np.clip(_col(y_pred, self.scale_col if self.scale_col is not None else scale_col), 1e-9, None)
+        elif self.family == "mog":
+            if y_pred.ndim != 2 or y_pred.shape[1] % 3 != 0:
+                raise ValueError("Mixture CRPS expects [weights..., means..., scales...] columns")
+            component_count = y_pred.shape[1] // 3
+            weights = np.clip(y_pred[:, :component_count], 0.0, None)
+            weights /= np.clip(weights.sum(axis=1, keepdims=True), 1e-9, None)
+            means = y_pred[:, component_count : 2 * component_count]
+            scales = np.clip(y_pred[:, 2 * component_count :], 1e-9, None)
+            loc = np.sum(weights * means, axis=1)
+            variance = np.sum(weights * (scales**2 + means**2), axis=1) - loc**2
+            scale = np.sqrt(np.clip(variance, 1e-18, None))
+        else:
+            loc = _col(y_pred, 0)
+            return float(np.mean(np.abs(y_true - loc)))
+
         try:
             import properscoring as ps
 
-            if self.family in ("normal", "lognormal", "studentt", "johnsonsu"):
-                loc = _col(y_pred, 0)
-                scale = np.clip(_col(y_pred, 1), 1e-9, None)
-                return float(np.mean(ps.crps_gaussian(y_true, mu=loc, sig=scale)))
-            else:
-                # Generic ensemble-based CRPS using predicted mean only
-                loc = _col(y_pred, 0)
-                return float(np.mean(ps.crps_gaussian(y_true, mu=loc, sig=np.std(y_true - loc))))
+            return float(np.mean(ps.crps_gaussian(y_true, mu=loc, sig=scale)))
         except ImportError:
-            # Fallback: energy form approximation, CRPS ~= MAE when sigma=0
-            loc = _col(y_pred, 0)
             return float(np.mean(np.abs(y_true - loc)))
 
     def __repr__(self) -> str:
@@ -311,15 +374,29 @@ class PoissonDeviance(DeepTabMetric):
     """Mean Poisson Deviance.
 
     Suitable for ``poisson`` and ``zip`` families.  Expected ``y_pred``:
-    predicted mean (1-D or first column of 2-D).
+    predicted mean (1-D or first column of 2-D), or ZIP parameters when
+    ``pi_col`` and ``rate_col`` select the zero-inflation and rate columns.
     """
 
     name = "poisson_deviance"
     higher_is_better = False
 
+    def __init__(self, pi_col: int | None = None, rate_col: int | None = None) -> None:
+        self.pi_col = pi_col
+        self.rate_col = rate_col
+
+    def predicted_mean(self, y_pred: np.ndarray) -> np.ndarray:
+        """Extract the mean, accounting for zero inflation when configured."""
+        if self.pi_col is not None and self.rate_col is not None:
+            pi = np.clip(_col(y_pred, self.pi_col), 0.0, 1.0)
+            rate = _col(y_pred, self.rate_col)
+            return (1.0 - pi) * rate
+        return _col(y_pred, 0)
+
     def __call__(self, y_true: np.ndarray, y_pred: np.ndarray) -> float:
         y_true = np.asarray(y_true, dtype=float).ravel()
-        mu = np.clip(_col(y_pred, 0), 1e-9, None)
+        mu = self.predicted_mean(y_pred)
+        mu = np.clip(mu, 1e-9, None)
         # Safe log: avoid log(0/0) when y_true == 0
         log_ratio = np.where(y_true > 0, np.log(np.where(y_true > 0, y_true / mu, 1.0)), 0.0)
         return float(2.0 * np.mean(y_true * log_ratio - (y_true - mu)))
@@ -329,16 +406,28 @@ class GammaDeviance(DeepTabMetric):
     """Mean Gamma Deviance.
 
     Suitable for ``gamma`` and ``inversegamma`` families.  Expected ``y_pred``:
-    predicted mean (1-D or first column of 2-D).
+    predicted mean (1-D or first column of 2-D), or Gamma parameters when
+    ``shape_col`` and ``rate_col`` select the shape and rate columns.
     """
 
     name = "gamma_deviance"
     higher_is_better = False
 
+    def __init__(self, shape_col: int | None = None, rate_col: int | None = None) -> None:
+        self.shape_col = shape_col
+        self.rate_col = rate_col
+
+    def predicted_mean(self, y_pred: np.ndarray) -> np.ndarray:
+        """Extract the mean, dividing Gamma shape by rate when configured."""
+        if self.shape_col is not None and self.rate_col is not None:
+            return _col(y_pred, self.shape_col) / np.clip(_col(y_pred, self.rate_col), 1e-9, None)
+        return _col(y_pred, 0)
+
     def __call__(self, y_true: np.ndarray, y_pred: np.ndarray) -> float:
         y_true = np.clip(np.asarray(y_true, dtype=float).ravel(), 1e-9, None)
-        mu = np.clip(_col(y_pred, 0), 1e-9, None)
-        return float(2.0 * np.mean(np.log(y_true / mu) + (y_true - mu) / mu))
+        mu = self.predicted_mean(y_pred)
+        mu = np.clip(mu, 1e-9, None)
+        return float(2.0 * np.mean(np.log(mu / y_true) + (y_true - mu) / mu))
 
 
 class TweedieDeviance(DeepTabMetric):
@@ -381,7 +470,10 @@ class NegativeBinomialDeviance(DeepTabMetric):
     Expected ``y_pred``: 2-D array where column 0 is the predicted mean ``mu``
     and column 1 (optional) is the overdispersion parameter ``alpha``.  If
     only one column is present, ``alpha`` falls back to the ``default_alpha``
-    constructor argument.
+    constructor argument. As in
+    :class:`~deeptab.distributions.NegativeBinomialDistribution`, ``alpha`` is
+    the dispersion, so the variance is ``mu + alpha * mu**2`` and the size
+    parameter is ``r = 1 / alpha``.
 
     Parameters
     ----------
@@ -403,11 +495,10 @@ class NegativeBinomialDeviance(DeepTabMetric):
         if y_pred.ndim == 2 and y_pred.shape[1] >= 2:
             alpha = np.clip(y_pred[:, 1], 1e-9, None)
         else:
-            alpha = self.default_alpha
+            alpha = max(float(self.default_alpha), 1e-9)
+        size = 1.0 / alpha
         log_ratio = np.where(y_true > 0, np.log(np.where(y_true > 0, y_true / mu, 1.0)), 0.0)
-        return float(
-            2.0 * np.mean(y_true * log_ratio + (y_true + alpha) * np.log((mu + alpha) / (y_true + alpha + 1e-9)))
-        )
+        return float(2.0 * np.mean(y_true * log_ratio + (y_true + size) * np.log((mu + size) / (y_true + size))))
 
     def __repr__(self) -> str:
         return f"NegativeBinomialDeviance(default_alpha={self.default_alpha})"
@@ -423,9 +514,19 @@ class BetaBrierScore(DeepTabMetric):
     name = "beta_brier"
     higher_is_better = False
 
+    def __init__(self, alpha_col: int | None = None, beta_col: int | None = None) -> None:
+        self.alpha_col = alpha_col
+        self.beta_col = beta_col
+
     def __call__(self, y_true: np.ndarray, y_pred: np.ndarray) -> float:
         y_true = np.asarray(y_true, dtype=float).ravel()
-        mu = np.clip(_col(y_pred, 0), 1e-9, 1.0 - 1e-9)
+        if self.alpha_col is not None and self.beta_col is not None:
+            alpha = np.clip(_col(y_pred, self.alpha_col), 1e-9, None)
+            beta = np.clip(_col(y_pred, self.beta_col), 1e-9, None)
+            mu = alpha / (alpha + beta)
+        else:
+            mu = _col(y_pred, 0)
+        mu = np.clip(mu, 1e-9, 1.0 - 1e-9)
         return float(np.mean((mu - y_true) ** 2))
 
 
@@ -458,8 +559,9 @@ class DirichletError(DeepTabMetric):
 class StudentTLoss(DeepTabMetric):
     """Proper Student-T negative log-likelihood (mean) for the ``studentt`` family.
 
-    Expected ``y_pred`` columns: ``[loc, scale, (df)]``.  If only 2 columns
-    are present, ``df`` defaults to the constructor argument.
+    Expected ``y_pred`` columns: ``[df, loc, scale]``. If only 2 columns
+    are present, ``df`` defaults to the constructor argument and the columns
+    are interpreted as ``[loc, scale]``.
 
     Parameters
     ----------
@@ -471,19 +573,30 @@ class StudentTLoss(DeepTabMetric):
     name = "studentt_nll"
     higher_is_better = False
 
-    def __init__(self, default_df: float = 3.0) -> None:
+    def __init__(
+        self,
+        default_df: float = 3.0,
+        df_col: int = 0,
+        loc_col: int = 1,
+        scale_col: int = 2,
+    ) -> None:
         self.default_df = default_df
+        self.df_col = df_col
+        self.loc_col = loc_col
+        self.scale_col = scale_col
 
     def __call__(self, y_true: np.ndarray, y_pred: np.ndarray) -> float:
         from scipy.special import gammaln
 
         y_true = np.asarray(y_true, dtype=float).ravel()
         y_pred = np.asarray(y_pred, dtype=float)
-        mu = _col(y_pred, 0)
-        scale = np.clip(_col(y_pred, 1), 1e-9, None)
         if y_pred.ndim == 2 and y_pred.shape[1] >= 3:
-            df = np.clip(y_pred[:, 2], 2.0 + 1e-6, None)
+            mu = _col(y_pred, self.loc_col)
+            scale = np.clip(_col(y_pred, self.scale_col), 1e-9, None)
+            df = np.clip(_col(y_pred, self.df_col), 1e-6, None)
         else:
+            mu = _col(y_pred, 0)
+            scale = np.clip(_col(y_pred, 1), 1e-9, None)
             df = self.default_df
         # Student-T NLL: -log Γ((df+1)/2) + log Γ(df/2) + 0.5*log(π*df*σ²) + (df+1)/2 * log(1 + (y-μ)²/(df*σ²))
         nll = (

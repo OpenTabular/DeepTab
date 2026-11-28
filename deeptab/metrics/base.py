@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from typing import Literal
 
 import numpy as np
 
@@ -10,10 +11,9 @@ import numpy as np
 class DeepTabMetric(ABC):
     """Abstract base class for all DeepTab evaluation metrics.
 
-    Every metric in ``deeptab.metrics`` subclasses this ABC and exposes three
-    class-level attributes that the training loop and registry read
-    automatically — you never need to set them yourself when *using* a metric,
-    only when *writing* a custom one.
+    Every metric in ``deeptab.metrics`` subclasses this ABC. The training loop
+    and registry read its metadata automatically; users declare metadata only
+    when writing their own metrics.
 
     Attributes
     ----------
@@ -27,19 +27,14 @@ class DeepTabMetric(ABC):
         Examples: ``"rmse"``, ``"crps"``, ``"auroc"``.
 
     higher_is_better : bool
-        Tells the framework whether a *larger* or *smaller* value is
-        preferable.  This matters in two places:
+        Describes how to read the score. ``False`` (default) means *lower is
+        better*, appropriate for losses and error metrics (MSE, MAE, NLL,
+        CRPS, deviances). ``True`` means *higher is better*, appropriate for
+        scores such as R², accuracy, AUROC and the log-score.
 
-        * **HPO** — hyperparameter search uses it to set the optimisation
-          direction (maximise vs. minimise) when a metric is chosen as the
-          objective.
-        * **Early stopping / model selection** — callbacks can use it to
-          decide whether a new checkpoint is an improvement.
-
-        ``False`` (default) means *lower is better* — appropriate for loss
-        functions and error metrics (MSE, MAE, NLL, deviances).
-        ``True`` means *higher is better* — appropriate for scores like R²,
-        accuracy, AUROC, and CRPS variants where a higher value is desirable.
+        It is descriptive metadata only: the built-in hyperparameter search
+        always minimises ``val_loss``, and early stopping and checkpoint
+        selection follow the ``monitor`` and ``mode`` settings.
 
     needs_raw : bool
         Controls *which* form of ``y_pred`` the training loop passes to this
@@ -56,6 +51,26 @@ class DeepTabMetric(ABC):
           ``True`` because it calls ``distribution.compute_loss()`` which
           applies the transforms itself; passing already-transformed values
           would double-transform and produce wrong results.
+
+    input_space : {"logits", "probabilities", "labels"} or None
+        Declares classification inputs during training. Built-in classifiers
+        request ``"probabilities"``: sigmoid outputs become two ordered columns,
+        and multi-column logits receive softmax. Declared ensembles are averaged
+        over member axis 1 before activation. ``"labels"`` requests encoded
+        class indices, and ``"logits"`` keeps original outputs. ``None`` retains
+        the existing custom-callable contract without guessing semantics from
+        the metric name. ``needs_raw=True`` takes precedence. Distributional
+        metrics continue to use family parameter transforms instead.
+
+        Direct calls to a metric do not convert logits; callers must supply
+        the documented labels or probabilities themselves.
+
+      Notes
+      -----
+      During training, NumPy callables are evaluated once on detached,
+      concatenated inputs for a complete epoch or validation pass. Their buffers
+      are bounded by TaskModel's per-stage limit. Train/validation and sanity
+      passes are isolated; native TorchMetrics use update/compute/reset instead.
 
     Examples
     --------
@@ -74,7 +89,9 @@ class DeepTabMetric(ABC):
     Passing metrics to ``model.fit()`` for live training logging:
 
     >>> from deeptab.metrics import CRPS, MeanAbsoluteError
-    >>> model.fit(X_train, y_train,
+    >>> from deeptab.models import MambularLSS
+    >>> model = MambularLSS()
+    >>> model.fit(X_train, y_train, family="normal",
     ...           val_metrics={"crps": CRPS(family="normal"),
     ...                        "mae": MeanAbsoluteError()})
     # Logs val_crps and val_mae each epoch.
@@ -97,6 +114,7 @@ class DeepTabMetric(ABC):
     name: str
     higher_is_better: bool = False
     needs_raw: bool = False
+    input_space: Literal["logits", "probabilities", "labels"] | None = None
 
     @abstractmethod
     def __call__(self, y_true: np.ndarray, y_pred: np.ndarray) -> float:
