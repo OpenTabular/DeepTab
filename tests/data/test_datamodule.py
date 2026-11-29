@@ -822,3 +822,16 @@ def test_positional_columns_relabels_only_non_positional_integer_labels(columns,
     result = _positional_columns(frame)
     assert list(result.columns) == expected
     np.testing.assert_array_equal(result.to_numpy(), frame.to_numpy())
+
+
+def test_positional_schema_relabels_named_frames_without_changing_values_or_dtypes():
+    from deeptab.core.exceptions import ColumnCountError
+    from deeptab.data.datamodule import _positional_columns
+
+    index = pd.Index(np.array([4, 8]))
+    frame = pd.DataFrame({"value": [1.5, 2.5], "group": pd.Categorical(["a", "b"])}, index=index)
+    expected = pd.DataFrame({0: [1.5, 2.5], 1: pd.Categorical(["a", "b"])}, index=index)
+    pd.testing.assert_frame_equal(_positional_columns(frame, positional_width=2), expected)
+    assert list(frame.columns) == ["value", "group"]
+    with pytest.raises(ColumnCountError):
+        _positional_columns(frame, positional_width=1)

@@ -7,7 +7,7 @@ import torch
 from sklearn.model_selection import train_test_split
 from torch.utils.data import DataLoader, WeightedRandomSampler
 
-from deeptab.core.exceptions import multi_output_regression_error
+from deeptab.core.exceptions import column_count_error, multi_output_regression_error
 from deeptab.core.preprocessing import fit_preprocessor
 from deeptab.data.dataset import TabularDataset
 from deeptab.data.schema import FeatureSchema
@@ -44,21 +44,20 @@ def _prepare_regression_labels(y, *, vector_targets: bool = False) -> torch.Tens
     return torch.as_tensor(y_arr, dtype=torch.float32)
 
 
-def _positional_columns(X):
-    """Relabel non-string DataFrame columns by position before they reach PreTab.
+def _positional_columns(X, *, positional_width: int | None = None):
+    """Relabel columns by position when the fitted input schema is unnamed.
 
-    PreTab selects integer-labelled columns by *position* but detects their type
-    by *label*. Integer labels that are not ``0..n-1`` in order (e.g. after
-    ``df.drop(columns=0)`` on a headerless CSV) therefore crash or encode the
-    wrong column. Following scikit-learn, non-string column labels carry no
-    feature names, so such frames are relabelled ``0..n-1`` in column order.
-    String labels and positional integer labels (as produced for NumPy input)
-    are returned unchanged.
+    ``positional_width`` is set for a positional training schema: validate the
+    width and discard any later frame's labels, including strings. Otherwise,
+    keep string labels and normalize non-string labels so PreTab can use them
+    consistently for positional selection and dtype lookup.
     """
     if not isinstance(X, pd.DataFrame):
         return X
     labels = list(X.columns)
-    if all(isinstance(label, str) for label in labels):
+    if positional_width is not None and len(labels) != positional_width:
+        raise column_count_error(positional_width, len(labels))
+    if positional_width is None and all(isinstance(label, str) for label in labels):
         return X
     if all(isinstance(label, int | np.integer) for label in labels) and labels == list(range(len(labels))):
         return X
@@ -175,6 +174,15 @@ class TabularDataModule(pl.LightningDataModule):
         self.test_preprocessor_fitted = False
         self.dataloader_kwargs = dataloader_kwargs
 
+    def _align_input_columns(self, X):
+        """Use the recorded fit schema when continuing training or predicting."""
+        columns = self.input_columns_
+        if columns is None and isinstance(self.X_train, pd.DataFrame):
+            columns = list(self.X_train.columns)
+        if columns is not None and not all(isinstance(label, str) for label in columns):
+            return _positional_columns(X, positional_width=len(columns))
+        return _positional_columns(X)
+
     def preprocess_data(
         self,
         X_train,
@@ -283,8 +291,8 @@ class TabularDataModule(pl.LightningDataModule):
                 self.embeddings_train = None
                 self.embeddings_val = None
 
-        self.X_train = _positional_columns(self.X_train)
-        self.X_val = _positional_columns(self.X_val)
+        self.X_train = self._align_input_columns(self.X_train)
+        self.X_val = self._align_input_columns(self.X_val)
 
         if fit_preprocessing:
             self.preprocessor = fit_preprocessor(self.preprocessor, self.X_train, self.y_train, self.embeddings_train)
@@ -475,7 +483,7 @@ class TabularDataModule(pl.LightningDataModule):
         cat_tensors = []
         num_tensors = []
         emb_tensors = []
-        preprocessed_data = self.preprocessor.transform(_positional_columns(X), embeddings)
+        preprocessed_data = self.preprocessor.transform(self._align_input_columns(X), embeddings)
 
         # Populate tensors for categorical features, if present in processed data
         for key in self.cat_feature_info:  # type: ignore

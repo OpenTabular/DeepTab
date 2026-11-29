@@ -2,6 +2,12 @@
 
 This page covers what you can do with a fitted DeepTab model beyond training: how to save and reload artifacts, and how to inspect any model's architecture, parameters, device, and runtime characteristics.
 
+When an estimator is fitted on unnamed features (for example, a NumPy array),
+validation, prediction, and continued training match features by position, even
+if you later supply a named DataFrame. Keep the same column count and order.
+Fitting on a DataFrame with string column labels instead retains those names for
+input validation.
+
 ---
 
 ## Serialisation

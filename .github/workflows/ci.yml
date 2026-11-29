@@ -341,7 +341,6 @@ jobs:
   coverage:
     name: Coverage (90% line minimum)
     runs-on: ubuntu-latest
-    needs: [tests, tests-extras, tests-tabr, dependency-endpoints]
 
     steps:
       - uses: actions/checkout@v4

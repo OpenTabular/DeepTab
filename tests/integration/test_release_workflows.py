@@ -407,9 +407,14 @@ def test_ci_dependency_profiles_are_provisioned_and_verified(job, profile):
         assert f"tests-{profile}-" in cache
 
 
-def test_coverage_requires_locked_profiles_and_dependency_endpoints():
+def test_coverage_runs_in_parallel_and_remains_required():
     jobs = _workflow("ci.yml")["jobs"]
-    assert set(jobs["coverage"]["needs"]) == {"tests", "tests-extras", "tests-tabr", "dependency-endpoints"}
+    assert not jobs["coverage"].get("needs")
+    assert "coverage" in jobs["ci-success"]["needs"]
+
+
+def test_native_tabr_lanes_cover_linux_and_windows():
+    jobs = _workflow("ci.yml")["jobs"]
     assert jobs["tests-tabr"]["strategy"]["matrix"] == {"os": ["ubuntu-latest", "windows-latest"]}
 
 
