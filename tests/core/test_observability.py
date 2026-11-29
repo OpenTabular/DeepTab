@@ -171,9 +171,29 @@ def test_mlflow_sqlite_parent_is_ready_before_logger_construction(monkeypatch, t
     )
     assert not database_path.parent.exists()
     assert len(build_lightning_loggers(config)) == 1
-    assert (root / "mlflow" / "artifacts").is_dir()
+    artifact_dir = root / "mlflow" / "artifacts"
+    assert artifact_dir.is_dir()
     fake_loggers.MLFlowLogger.assert_called_once()
     assert fake_loggers.MLFlowLogger.call_args.kwargs["tracking_uri"] == config.mlflow_tracking_uri
+    assert fake_loggers.MLFlowLogger.call_args.kwargs["artifact_location"] == artifact_dir.as_uri()
+
+
+@pytest.mark.parametrize("artifact_uri", ["s3://bucket/artifacts", "file:///existing/artifacts"])
+def test_mlflow_preserves_explicit_artifact_uri(monkeypatch, tmp_path, artifact_uri):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("deeptab.core.optional_deps.require_mlflow", lambda: None)
+    fake_loggers = MagicMock()
+    monkeypatch.setitem(sys.modules, "lightning.pytorch.loggers", fake_loggers)
+    config = ObservabilityConfig(
+        experiment_trackers=["mlflow"],
+        mlflow_tracking_uri="https://tracking.example.com",
+        mlflow_artifact_location=artifact_uri,
+    )
+
+    build_lightning_loggers(config)
+
+    assert fake_loggers.MLFlowLogger.call_args.kwargs["artifact_location"] == artifact_uri
+    assert not list(tmp_path.iterdir())
 
 
 def test_build_lightning_loggers_tensorboard_absent(monkeypatch):

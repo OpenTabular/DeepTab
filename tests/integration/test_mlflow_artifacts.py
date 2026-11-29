@@ -19,7 +19,7 @@ def test_checkpoint_upload_follows_mlflow_log_model(log_model, tmp_path):
     tracking = pytest.importorskip("mlflow.tracking")
 
     observability = ObservabilityConfig(
-        root_dir=str(tmp_path), experiment_trackers=["mlflow"], mlflow_log_model=log_model
+        root_dir=str(tmp_path / "run outputs"), experiment_trackers=["mlflow"], mlflow_log_model=log_model
     )
     features = np.random.default_rng(0).normal(size=(60, 3))
     model = MLPRegressor(observability_config=observability, random_state=0)
