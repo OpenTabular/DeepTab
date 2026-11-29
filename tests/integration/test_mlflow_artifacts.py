@@ -16,8 +16,7 @@ def _artifact_paths(client, run_id, path=None):
 
 @pytest.mark.parametrize("log_model", [True, False])
 def test_checkpoint_upload_follows_mlflow_log_model(log_model, tmp_path):
-    pytest.importorskip("mlflow")
-    from mlflow.tracking import MlflowClient
+    tracking = pytest.importorskip("mlflow.tracking")
 
     observability = ObservabilityConfig(
         root_dir=str(tmp_path), experiment_trackers=["mlflow"], mlflow_log_model=log_model
@@ -26,7 +25,7 @@ def test_checkpoint_upload_follows_mlflow_log_model(log_model, tmp_path):
     model = MLPRegressor(observability_config=observability, random_state=0)
     model.fit(features, features[:, 0], max_epochs=1, accelerator="cpu", enable_progress_bar=False)
 
-    client = MlflowClient(observability.mlflow_tracking_uri)
+    client = tracking.MlflowClient(observability.mlflow_tracking_uri)
     experiment = client.get_experiment_by_name(observability.mlflow_experiment_name)
     assert experiment is not None
     (run,) = client.search_runs([experiment.experiment_id])
