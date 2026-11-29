@@ -209,6 +209,31 @@ class TestSaveLoad:
         assert hasattr(loaded, "input_columns_")
         assert hasattr(loaded, "versions_")
 
+    def test_save_returns_the_written_path(self, fitted_mlplss, tmp_path):
+        path = fitted_mlplss.save(str(tmp_path / "model.deeptab"))
+        assert path == str(tmp_path / "model.deeptab")
+        np.testing.assert_allclose(MLPLSS.load(path).predict(_X), fitted_mlplss.predict(_X), rtol=1e-4)
+
+    def test_save_without_path_uses_the_run_directory(self, fitted_mlplss, tmp_path):
+        with pytest.raises(ValueError, match="path is required"):
+            fitted_mlplss.save()
+        fitted_mlplss._run_dir = str(tmp_path / "run")
+        path = fitted_mlplss.save()
+        assert Path(path) == tmp_path / "run" / "artifacts" / "model.deeptab"
+        assert Path(path).is_file()
+
+    def test_save_emits_lifecycle_events(self, fitted_mlplss, tmp_path):
+        events = []
+
+        class _Recorder:
+            def info(self, event, **kwargs):
+                events.append((event, kwargs))
+
+        fitted_mlplss._event_logger = _Recorder()
+        path = fitted_mlplss.save(str(tmp_path / "model.deeptab"))
+        assert [event for event, _ in events] == ["save_started", "save_completed"]
+        assert events[-1][1]["path"] == path
+
 
 # ---------------------------------------------------------------------------
 # 4. get_params / set_params (inherited from SklearnBase)
@@ -413,6 +438,42 @@ def test_multivariate_families_build_and_fit_three_outputs(tmp_path, family):
     assert loaded.score(_X[:6], targets[:6]) == pytest.approx(model.score(_X[:6], targets[:6]))
 
 
+@pytest.mark.parametrize(
+    "preprocessing",
+    [
+        {"numerical_method": "ple"},
+        {"numerical_method": "cubicspline", "target_aware": True, "placement_strategy": "cart"},
+    ],
+    ids=["ple", "target-aware-spline"],
+)
+@pytest.mark.parametrize("explicit_validation", [False, True])
+def test_dirichlet_fits_with_target_aware_preprocessing(tmp_path, preprocessing, explicit_validation):
+    """A Dirichlet target matrix must not reach the preprocessor as flattened scalars."""
+    from deeptab.configs import MLPConfig, PreprocessingConfig
+
+    targets = np.random.default_rng(7).dirichlet([2, 3, 4], size=_N)
+    model = MLPLSS(
+        model_config=MLPConfig(d_model=16, dropout=0.0),
+        preprocessing_config=PreprocessingConfig(output_dim=7, **preprocessing),
+        trainer_config=TrainerConfig(max_epochs=1, batch_size=16),
+        random_state=42,
+    )
+    validation = {"X_val": _X[64:], "y_val": targets[64:]} if explicit_validation else {}
+    model.fit(
+        _X[:64],
+        targets[:64],
+        family="dirichlet",
+        accelerator="cpu",
+        enable_progress_bar=False,
+        default_root_dir=str(tmp_path),
+        **validation,
+    )
+    predictions = model.predict(_X[:6])
+    assert predictions.shape == (6, 3)
+    assert (predictions > 0).all()
+    assert np.isfinite(model.score(_X[:6], targets[:6]))
+
+
 @pytest.mark.parametrize("model_name", ["TabM", "TabM-averaged", "Trompt"])
 @pytest.mark.parametrize(
     "family,options",
@@ -530,6 +591,33 @@ def test_reused_build_rejects_changed_options_without_mutating_family():
         model.fit(_X[:24], _Y[:24], family="quantile", rebuild=False)
     assert model.family is family
     assert model.family_name == "normal"
+
+
+@pytest.mark.parametrize(
+    "quantiles", [np.array([0.1, 0.5, 0.9]), torch.tensor([0.1, 0.5, 0.9], dtype=torch.float64)], ids=["numpy", "torch"]
+)
+def test_reused_build_accepts_array_options(quantiles):
+    model = _small_lss()
+    model.build_model(_X[:24], _Y[:24], family="quantile", distributional_kwargs={"quantiles": quantiles})
+    model.fit(_X[:24], _Y[:24], family="quantile", rebuild=False)
+    model.fit(_X[:24], _Y[:24], family="quantile", distributional_kwargs={"quantiles": [0.1, 0.5, 0.9]}, rebuild=False)
+    assert model.is_fitted_
+    assert model.predict(_X[:4]).shape == (4, 3)
+
+
+def test_reused_build_rejects_different_numpy_array_options():
+    model = _small_lss()
+    model.build_model(
+        _X[:24], _Y[:24], family="quantile", distributional_kwargs={"quantiles": np.array([0.1, 0.5, 0.9])}
+    )
+    with pytest.raises(ValueError, match="requires rebuild=True"):
+        model.fit(
+            _X[:24],
+            _Y[:24],
+            family="quantile",
+            distributional_kwargs={"quantiles": np.array([0.2, 0.5, 0.8])},
+            rebuild=False,
+        )
 
 
 def test_legacy_lss_bundle_loads_without_distributional_kwargs(tmp_path, fitted_mlplss):

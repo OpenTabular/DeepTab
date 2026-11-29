@@ -2,6 +2,12 @@
 
 This page covers what you can do with a fitted DeepTab model beyond training: how to save and reload artifacts, and how to inspect any model's architecture, parameters, device, and runtime characteristics.
 
+When an estimator is fitted on unnamed features (for example, a NumPy array),
+validation, prediction, and continued training match features by position, even
+if you later supply a named DataFrame. Keep the same column count and order.
+Fitting on a DataFrame with string column labels instead retains those names for
+input validation.
+
 ---
 
 ## Serialisation
@@ -429,7 +435,7 @@ After `load()` the estimator exposes several read-only metadata attributes:
 loaded.artifact_metadata_      # full metadata dict
 loaded.architecture_metadata_  # architecture sub-block
 loaded.feature_schema_         # feature schema sub-block
-loaded.task_info_              # {"task": "classification", "num_classes": 2, ...}
+loaded.task_info_              # {"task": "classification", "num_classes": 1, ...}  (binary: one output logit)
 loaded.classes_                # class labels
 loaded.versions_               # package version snapshot
 loaded.n_features_in_          # number of input features
