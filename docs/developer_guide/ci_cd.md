@@ -22,20 +22,20 @@ source branch. Manual dispatch remains available.
 
 The CI, docs, and build-check workflows also expose `workflow_call` so release workflows can require their checks on the exact tagged commit. Concurrency groups distinguish a release invocation from ordinary CI and docs runs, so those runs do not cancel one another.
 
-| Job                    | Runner / Python            | What it does                                                                 | Depends on                                                    |
-| ---------------------- | -------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `lint`                 | ubuntu / 3.11              | `ruff check .` and `ruff format --check .`                                   | -                                                             |
-| `typecheck`            | ubuntu / 3.11              | `pyright`                                                                    | -                                                             |
-| `build`                | ubuntu / 3.11              | `poetry build` and `twine check dist/*`                                      | -                                                             |
-| `tests`                | full matrix                | Full core-only suite with verified dependency profile                        | -                                                             |
-| `tests-extras`         | ubuntu / 3.12              | Full suite with verified logs/tracking extras                                | -                                                             |
-| `tests-tabr`           | ubuntu and windows / 3.12  | Full suite with native retrieval and observability extras                    | -                                                             |
-| `dependency-endpoints` | three OSes / 3.11 and 3.13 | Independent minimum/newest core, extras, and supported native CPU suites     | `build`                                                       |
-| `smoke`                | ubuntu / 3.12              | `pytest tests/ -m smoke --tb=short`                                          | `lint`                                                        |
-| `coverage`             | ubuntu / 3.12              | Native plus observability suite; line coverage >=90%; upload to Codecov      | `tests`, `tests-extras`, `tests-tabr`, `dependency-endpoints` |
-| `ci-success`           | ubuntu / Python 3          | Stable `CI Success` check; reject any prerequisite result other than success | Every other CI job                                            |
+| Job                    | Runner / Python            | What it does                                                                 | Depends on         |
+| ---------------------- | -------------------------- | ---------------------------------------------------------------------------- | ------------------ |
+| `lint`                 | ubuntu / 3.11              | `ruff check .` and `ruff format --check .`                                   | -                  |
+| `typecheck`            | ubuntu / 3.11              | `pyright`                                                                    | -                  |
+| `build`                | ubuntu / 3.11              | `poetry build` and `twine check dist/*`                                      | -                  |
+| `tests`                | full matrix                | Full core-only suite with verified dependency profile                        | -                  |
+| `tests-extras`         | ubuntu / 3.12              | Full suite with verified logs/tracking extras                                | -                  |
+| `tests-tabr`           | ubuntu and windows / 3.12  | Full suite with native retrieval and observability extras                    | -                  |
+| `dependency-endpoints` | three OSes / 3.11 and 3.13 | Independent minimum/newest core, extras, and supported native CPU suites     | `build`            |
+| `smoke`                | ubuntu / 3.12              | `pytest tests/ -m smoke --tb=short`                                          | `lint`             |
+| `coverage`             | ubuntu / 3.12              | Native plus observability suite; line coverage >=90%; upload to Codecov      | -                  |
+| `ci-success`           | ubuntu / Python 3          | Stable `CI Success` check; reject any prerequisite result other than success | Every other CI job |
 
-The `lint`, `typecheck`, `build`, and `tests` jobs run in parallel. Matrix jobs use `fail-fast: false`, so one failing matrix cell does not cancel the rest. The `tests` matrix has nine lanes: Python 3.11/3.12/3.13 on three operating systems, as listed in the [Support Matrix](support_matrix.md).
+The `lint`, `typecheck`, `build`, `tests`, and `coverage` jobs can start in parallel. Coverage runs its own suite and does not wait for the test matrices. `CI Success` still requires coverage and every matrix to pass. Matrix jobs use `fail-fast: false`, so one failing matrix cell does not cancel the rest. The `tests` matrix has nine lanes: Python 3.11/3.12/3.13 on three operating systems, as listed in the [Support Matrix](support_matrix.md).
 
 The matrix uses `poetry sync --only main,dev` and
 `pytest tests/ --dependency-profile=core --strict-markers`. The extras job uses
@@ -66,7 +66,8 @@ that artifact. Release callers wait for the package gate and pass its `dist`
 artifact instead, so endpoints validate the wheel that publication will consume.
 All lanes independently resolve wheel-metadata requirements without `poetry.lock`
 and verify exact wheel identity before training/reload checks and the full CPU
-source suite. Endpoint failures block coverage and fail reusable release CI.
+source suite. Endpoint failures fail `CI Success` and block publication, but
+do not prevent the independent coverage job from running.
 The four native endpoint lanes cover Linux and Windows, excluding macOS.
 Each lane uploads its reports even after failure, named by OS, architecture,
 Python, endpoint, profile and revision. These CPU jobs do not certify CUDA/MPS.
