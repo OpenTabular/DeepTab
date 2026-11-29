@@ -48,6 +48,31 @@ def _build_trainer_loggers(
     return loggers if loggers else False
 
 
+def _build_trainer_callbacks(builtin_callbacks: list[Callback], trainer_kwargs: dict[str, Any]) -> list[Callback]:
+    """Merge DeepTab's built-in callbacks with the caller's ``callbacks=``.
+
+    Caller-supplied callbacks are popped from *trainer_kwargs* so they do not
+    collide with the built-in list as a duplicate ``pl.Trainer(callbacks=...)``
+    keyword. A single ``Callback`` instance is accepted too, matching
+    Lightning's own ``callbacks`` contract.
+
+    A ``ModelSummary(max_depth=2)`` is added unless the caller disabled model
+    summaries with Lightning's ``enable_model_summary=False`` or supplied a
+    summary callback of their own. Lightning only skips its *default* summary
+    for that flag, so an explicitly added one would otherwise always print.
+    """
+    user_callbacks = trainer_kwargs.pop("callbacks", None) or []
+    if isinstance(user_callbacks, Callback):
+        user_callbacks = [user_callbacks]
+    callbacks = list(builtin_callbacks)
+    enable_model_summary = trainer_kwargs.get("enable_model_summary")
+    if (enable_model_summary is None or enable_model_summary) and not any(
+        isinstance(callback, ModelSummary) for callback in user_callbacks
+    ):
+        callbacks.append(ModelSummary(max_depth=2))
+    return [*callbacks, *user_callbacks]
+
+
 class _FitMixin:
     # ---------------------------------------------------------------------------
     # Attributes provided by SklearnBase when this mixin is composed.
@@ -85,6 +110,12 @@ class _FitMixin:
     # Model construction
     # ------------------------------------------------------------------
 
+    def _mark_unfitted(self) -> None:
+        """Forget a previous ``fit()``: its fitted flag and its best checkpoint."""
+        if getattr(self, "is_fitted_", False):
+            self.is_fitted_ = False
+        self._best_model_path = None
+
     def _build_model(
         self,
         X,
@@ -113,6 +144,9 @@ class _FitMixin:
         mode: str | None = None,
     ):
         """Builds the model using the provided training data."""
+        # The rebuilt network has untrained weights, so a previous fit() no
+        # longer describes this estimator until it is fitted again.
+        self._mark_unfitted()
         if dataloader_kwargs is None:
             dataloader_kwargs = {}
 
@@ -156,7 +190,7 @@ class _FitMixin:
         if hasattr(y, "values"):
             y = y.values
         if X_val is not None:
-            X_val = ensure_dataframe(X_val)
+            X_val = ensure_dataframe(X_val, context="validation")
             if y_val is not None and hasattr(y_val, "values"):
                 y_val = y_val.values
 
@@ -346,8 +380,12 @@ class _FitMixin:
         from deeptab.core.default_factories import DefaultDataModuleFactory
 
         factory = getattr(self, "_data_module_factory", None) or DefaultDataModuleFactory()
+        # Continuation reuses the fitted representation, which lives on the
+        # previous data module; self._preprocessor may already be an unfitted
+        # replacement created by set_params() for the next full fit.
+        fitted_preprocessor = getattr(previous, "preprocessor", None)
         prepared = factory.create(
-            preprocessor=self._preprocessor,
+            preprocessor=fitted_preprocessor if fitted_preprocessor is not None else self._preprocessor,
             batch_size=batch_size,
             shuffle=shuffle,
             regression=regression,
@@ -860,21 +898,10 @@ class _FitMixin:
         )
 
         # Merge any caller-supplied `callbacks=` (e.g. a custom LR logger, an
-        # Optuna pruning callback) with the built-in ones instead of colliding
-        # with them as a duplicate `pl.Trainer(callbacks=...)` keyword. A
-        # single Callback instance is accepted too, matching Lightning's own
-        # `callbacks` contract.
-        _user_callbacks = trainer_kwargs.pop("callbacks", None) or []
-        if isinstance(_user_callbacks, Callback):
-            _user_callbacks = [_user_callbacks]
+        # Optuna pruning callback) with the built-in ones.
         self._trainer = pl.Trainer(
             max_epochs=max_epochs,
-            callbacks=[
-                early_stop_callback,
-                checkpoint_callback,
-                ModelSummary(max_depth=2),
-                *_user_callbacks,
-            ],
+            callbacks=_build_trainer_callbacks([early_stop_callback, checkpoint_callback], trainer_kwargs),
             # Let an explicit `logger=` in trainer_kwargs override our default.
             logger=trainer_kwargs.pop(
                 "logger",
@@ -1095,7 +1122,7 @@ class _FitMixin:
                     except Exception:  # noqa: S110
                         pass
             ckpt_dir = os.path.join(_run_dir, "checkpoints")
-            if os.path.isdir(ckpt_dir):
+            if obs.mlflow_log_model and os.path.isdir(ckpt_dir):
                 for ckpt in os.listdir(ckpt_dir):
                     try:
                         client.log_artifact(run_id, os.path.join(ckpt_dir, ckpt), artifact_path="checkpoints")

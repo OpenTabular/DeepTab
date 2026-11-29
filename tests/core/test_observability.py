@@ -171,9 +171,29 @@ def test_mlflow_sqlite_parent_is_ready_before_logger_construction(monkeypatch, t
     )
     assert not database_path.parent.exists()
     assert len(build_lightning_loggers(config)) == 1
-    assert (root / "mlflow" / "artifacts").is_dir()
+    artifact_dir = root / "mlflow" / "artifacts"
+    assert artifact_dir.is_dir()
     fake_loggers.MLFlowLogger.assert_called_once()
     assert fake_loggers.MLFlowLogger.call_args.kwargs["tracking_uri"] == config.mlflow_tracking_uri
+    assert fake_loggers.MLFlowLogger.call_args.kwargs["artifact_location"] == artifact_dir.as_uri()
+
+
+@pytest.mark.parametrize("artifact_uri", ["s3://bucket/artifacts", "file:///existing/artifacts"])
+def test_mlflow_preserves_explicit_artifact_uri(monkeypatch, tmp_path, artifact_uri):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("deeptab.core.optional_deps.require_mlflow", lambda: None)
+    fake_loggers = MagicMock()
+    monkeypatch.setitem(sys.modules, "lightning.pytorch.loggers", fake_loggers)
+    config = ObservabilityConfig(
+        experiment_trackers=["mlflow"],
+        mlflow_tracking_uri="https://tracking.example.com",
+        mlflow_artifact_location=artifact_uri,
+    )
+
+    build_lightning_loggers(config)
+
+    assert fake_loggers.MLFlowLogger.call_args.kwargs["artifact_location"] == artifact_uri
+    assert not list(tmp_path.iterdir())
 
 
 def test_build_lightning_loggers_tensorboard_absent(monkeypatch):
@@ -202,3 +222,50 @@ def test_build_lightning_loggers_user_logger_does_not_replace(monkeypatch):
     result = build_lightning_loggers(cfg)
     assert len(result) == 2
     assert result[-1] is user_logger
+
+
+def test_lifecycle_jsonl_records_values_json_cannot_encode(monkeypatch, tmp_path):
+    """Paths, NumPy values and other objects must not make event logging fail."""
+    import json
+
+    import numpy as np
+
+    monkeypatch.setitem(sys.modules, "structlog", MagicMock())
+    logger = build_structlog_logger(
+        ObservabilityConfig(structured_logging=True, log_to_console=False, log_to_file=True, verbosity=3),
+        run_dir=str(tmp_path),
+    )
+    logger.info(
+        "save_started",
+        path=tmp_path / "model.deeptab",
+        count=np.int64(3),
+        flag=np.bool_(True),
+        values=np.arange(2),
+        other=ModuleType("custom"),
+    )
+    record = json.loads((tmp_path / "lifecycle.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert record["path"] == str(tmp_path / "model.deeptab")
+    assert record["count"] == 3
+    assert record["flag"] is True
+    assert record["values"] == [0, 1]
+    assert record["other"] == str(ModuleType("custom"))
+
+
+def test_save_to_a_path_object_with_file_logging(tmp_path):
+    pytest.importorskip("structlog")
+    import numpy as np
+
+    from deeptab.models import MLPRegressor
+
+    observability = ObservabilityConfig(
+        root_dir=str(tmp_path), structured_logging=True, log_to_console=False, log_to_file=True, verbosity=3
+    )
+    features = np.random.default_rng(0).normal(size=(60, 3))
+    model = MLPRegressor(observability_config=observability, random_state=0)
+    model.fit(features, features[:, 0], max_epochs=1, accelerator="cpu", enable_progress_bar=False, logger=False)
+
+    target = tmp_path / "model.deeptab"
+    model.save(target)
+    assert target.is_file()
+    (lifecycle,) = (tmp_path / "runs").rglob("lifecycle.jsonl")
+    assert "save_completed" in lifecycle.read_text(encoding="utf-8")
