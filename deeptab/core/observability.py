@@ -112,8 +112,9 @@ class ObservabilityConfig:
         MLflow tracking-server URI.  Resolved to
         ``sqlite:///<root_dir>/mlflow/backend/mlflow.db`` when empty.
     mlflow_artifact_location : str, default=""
-        Root artifact store path.  Resolved to
-        ``<root_dir>/mlflow/artifacts`` when empty.
+        Root artifact store path or URI. Resolved to
+        ``<root_dir>/mlflow/artifacts`` when empty. Local paths are passed
+        to MLflow as file URIs.
     mlflow_run_name : str or None, default=None
         Human-readable label for the run.
     mlflow_log_model : bool, default=True
@@ -480,6 +481,7 @@ def build_lightning_loggers(
         If ``experiment_trackers`` contains an unrecognised tracker name.
     """
     import os
+    from pathlib import Path
     from urllib.parse import urlparse
 
     from deeptab.core.optional_deps import require_mlflow, require_tensorboard
@@ -498,15 +500,20 @@ def build_lightning_loggers(
                 if database_path != ":memory:" and database_parent:
                     os.makedirs(database_parent, exist_ok=True)
 
-            # Ensure the artifact location directory exists
-            if config.mlflow_artifact_location:
-                os.makedirs(config.mlflow_artifact_location, exist_ok=True)
+            artifact_location = config.mlflow_artifact_location
+            if artifact_location and (
+                os.path.splitdrive(artifact_location)[0] or not urlparse(artifact_location).scheme
+            ):
+                # MLflow can mistake a Windows drive letter for a URI scheme.
+                artifact_dir = Path(artifact_location)
+                artifact_dir.mkdir(parents=True, exist_ok=True)
+                artifact_location = artifact_dir.absolute().as_uri()
             loggers.append(
                 MLFlowLogger(
                     experiment_name=config.mlflow_experiment_name,
                     tracking_uri=config.mlflow_tracking_uri,
                     run_name=config.mlflow_run_name,
-                    artifact_location=config.mlflow_artifact_location or None,
+                    artifact_location=artifact_location or None,
                     log_model=config.mlflow_log_model,
                 )
             )
