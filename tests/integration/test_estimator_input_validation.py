@@ -139,16 +139,51 @@ class TestEdgeCaseInputs:
         assert model._task_model is None
         assert not model._built
 
-    def test_named_validation_frame_for_array_training_data_fits(self):
+    def test_named_validation_frame_for_array_training_data_fits(self, tmp_path):
+        from deeptab.configs import TrainerConfig
         from deeptab.models import MLPRegressor
 
         rng = np.random.default_rng(0)
         X = pd.DataFrame(rng.standard_normal((48, 3)), columns=pd.Index(["a", "b", "c"]))
         y = rng.standard_normal(48)
 
-        model = MLPRegressor()
-        model.fit(X.iloc[:32].to_numpy(), y[:32], X_val=X.iloc[32:], y_val=y[32:], max_epochs=1, batch_size=16)
-        assert model.predict(X.iloc[:5].to_numpy()).shape == (5,)
+        model = MLPRegressor(
+            trainer_config=TrainerConfig(max_epochs=1, batch_size=16, checkpoint_path=str(tmp_path)), random_state=0
+        )
+        model.fit(
+            X.iloc[:32].to_numpy(),
+            y[:32],
+            X_val=X.iloc[32:],
+            y_val=y[32:],
+            accelerator="cpu",
+            logger=False,
+            enable_progress_bar=False,
+        )
+        expected = model.predict(X.iloc[:5].to_numpy())
+        assert expected.shape == (5,)
+        assert np.isfinite(expected).all()
+        np.testing.assert_array_equal(model.predict(X.iloc[:5]), expected)
+        assert list(X.columns) == ["a", "b", "c"]
+
+    def test_loaded_array_model_continues_with_named_frames(self, tmp_path):
+        from deeptab.configs import TrainerConfig
+        from deeptab.models import MLPRegressor
+
+        rng = np.random.default_rng(0)
+        X = pd.DataFrame(rng.standard_normal((48, 3)), columns=pd.Index(["a", "b", "c"]))
+        y = rng.standard_normal(48)
+        options = {"accelerator": "cpu", "logger": False, "enable_progress_bar": False}
+        model = MLPRegressor(
+            trainer_config=TrainerConfig(max_epochs=1, batch_size=16, checkpoint_path=str(tmp_path)), random_state=0
+        )
+        model.fit(X.to_numpy(), y, **options)
+
+        loaded = MLPRegressor.load(model.save(str(tmp_path / "positional.deeptab")))
+        loaded.fit(X.iloc[:32], y[:32], X_val=X.iloc[32:], y_val=y[32:], rebuild=False, **options)
+        expected = loaded.predict(X.iloc[:5].to_numpy())
+        assert expected.shape == (5,)
+        assert np.isfinite(expected).all()
+        np.testing.assert_array_equal(loaded.predict(X.iloc[:5]), expected)
 
 
 class TestIntegerColumnLabels:
