@@ -124,6 +124,18 @@ def test_tabm_normalization_uses_hidden_width(norm, average_ensembles):
     predictions.sum().backward()
 
 
+def test_tabm_averaged_ensemble_forward_prints_nothing(capsys):
+    model_class = next(model_class for model_class in model_classes if model_class.__name__ == "TabM")
+    config = get_model_config(model_class)
+    config.layer_sizes = [8, 4]
+    config.ensemble_size = 3
+    config.average_ensembles = True
+    model = model_class(({f"value_{index}": {"dimension": 1} for index in range(2)}, {}, {}), config=config)
+    output = model([torch.randn(4, 1) for _ in range(2)], [], [])
+    assert output.shape == (4, 1)
+    assert capsys.readouterr().out == ""
+
+
 @pytest.mark.parametrize("norm", ["LayerNorm", "RMSNorm", "BatchNorm", "LearnableLayerScaling"])
 def test_tabm_normalization_keeps_ensemble_members_independent(norm):
     from deeptab.architectures.tabm import TabM
@@ -146,6 +158,23 @@ def test_tabm_normalization_keeps_ensemble_members_independent(norm):
 
     assert not torch.allclose(perturbed[:, 0], baseline[:, 0])
     torch.testing.assert_close(perturbed[:, 1:], baseline[:, 1:])
+
+
+def test_tabm_random_signs_scaling_init_trains_first_layer():
+    model_class = next(model_class for model_class in model_classes if model_class.__name__ == "TabM")
+    config = get_model_config(model_class)
+    config.layer_sizes = [16, 8]
+    config.ensemble_size = 4
+    config.dropout = 0.0
+    config.scaling_init = "random-signs"
+    model = model_class(({f"value_{index}": {"dimension": 1} for index in range(3)}, {}, {}), config=config)
+    first_layer = model.layers[0]
+    # Every factor is -1 or +1 (a 4 x 3 tensor can draw a single sign by chance, so only |r| is checked).
+    assert torch.all(first_layer.r.detach().abs() == 1)
+    assert torch.all(first_layer.s.detach().abs() == 1)
+    model([torch.randn(8, 1) for _ in range(3)], [], []).sum().backward()
+    assert first_layer.W.grad is not None
+    assert first_layer.W.grad.abs().sum() > 0
 
 
 @pytest.mark.parametrize("norm", ["InstanceNorm", "GroupNorm"])
@@ -197,6 +226,71 @@ def test_shuffled_embeddings_permutation_is_checkpointed(architecture_name):
     restored.eval()
     features = [torch.randn(4, 1) for _ in range(4)]
     torch.testing.assert_close(restored(features, [], []), model(features, [], []), rtol=0, atol=0)
+
+
+def _small_sequence_config(architecture_name, **options):
+    model_class = next(model_class for model_class in model_classes if model_class.__name__ == architecture_name)
+    config = get_model_config(model_class)
+    for name, value in {"d_model": 8, "n_layers": 1, "d_state": 4, "n_heads": 2, "dim_feedforward": 8}.items():
+        if hasattr(config, name):
+            setattr(config, name, value)
+    for name, value in options.items():
+        setattr(config, name, value)
+    return model_class, config
+
+
+_NUM_AND_EMB_INFO = (
+    {f"value_{index}": {"dimension": 1} for index in range(3)},
+    {},
+    {"text": {"dimension": 5}},
+)
+
+
+@pytest.mark.parametrize("architecture_name", ["Mambular", "MambAttention"])
+@pytest.mark.parametrize(
+    "options, feature_info",
+    [
+        pytest.param({"use_cls": True, "cls_position": 0}, (*_NUM_AND_EMB_INFO[:2], {}), id="cls-first"),
+        pytest.param({"use_cls": True, "cls_position": 1}, (*_NUM_AND_EMB_INFO[:2], {}), id="cls-last"),
+        pytest.param({}, _NUM_AND_EMB_INFO, id="external-embeddings"),
+    ],
+)
+def test_shuffled_embeddings_keep_every_token(architecture_name, options, feature_info):
+    model_class, config = _small_sequence_config(architecture_name, shuffle_embeddings=True, **options)
+    model = model_class(feature_info, config=config).eval()
+    embeddings = [torch.randn(4, 5)] if feature_info[2] else []
+    tokens = model.embedding_layer([torch.randn(4, 1) for _ in range(3)], [], embeddings)
+
+    assert model.embedding_layer.n_tokens == tokens.shape[1]
+    assert sorted(model.perm.tolist()) == list(range(tokens.shape[1]))
+    if options.get("use_cls"):
+        cls_index = 0 if options["cls_position"] == 0 else tokens.shape[1] - 1
+        assert model.perm[cls_index].item() == cls_index
+
+
+@pytest.mark.parametrize("architecture_name", ["Mambular", "MambAttention"])
+def test_shuffled_embeddings_use_external_embeddings(architecture_name):
+    model_class, config = _small_sequence_config(architecture_name, shuffle_embeddings=True)
+    model = model_class(_NUM_AND_EMB_INFO, config=config).eval()
+    features = [torch.randn(4, 1) for _ in range(3)]
+    with torch.no_grad():
+        first = model(features, [], [torch.randn(4, 5)])
+        second = model(features, [], [torch.randn(4, 5)])
+    assert not torch.allclose(first, second)
+
+
+@pytest.mark.parametrize(
+    "architecture_name", ["FTTransformer", "Mambular", "MambAttention", "TabTransformer", "TabulaRNN"]
+)
+@pytest.mark.parametrize("cls_position", [0, 1])
+def test_learned_flatten_pooling_counts_cls_token(architecture_name, cls_position):
+    model_class, config = _small_sequence_config(
+        architecture_name, use_cls=True, cls_position=cls_position, pooling_method="learned_flatten"
+    )
+    feature_info = ({"value": {"dimension": 1}}, {"color": {"dimension": 1, "categories": 3}}, {})
+    model = model_class(feature_info, num_classes=2, config=config)
+    output = model([torch.randn(4, 1)], [torch.randint(0, 3, (4, 1))], [])
+    assert output.shape == (4, 2)
 
 
 @pytest.mark.parametrize("model_type", ["mLSTM", "sLSTM"])
@@ -266,6 +360,33 @@ def test_tabtransformer_categorical_only_forward_and_backward(num_classes, with_
     gradients = [parameter.grad for parameter in model.parameters() if parameter.grad is not None]
     assert gradients
     assert all(torch.isfinite(gradient).all() for gradient in gradients)
+
+
+@pytest.mark.parametrize("num_classes", [1, 3])
+@pytest.mark.parametrize("feature_groups", ["categorical", "categorical+embeddings", "embeddings"])
+def test_trompt_forward_without_numerical_features(num_classes, feature_groups):
+    from deeptab.architectures.experimental.trompt import Trompt
+    from deeptab.configs import TromptConfig
+
+    categorical_info = (
+        {"city": {"dimension": 1, "categories": 2, "preprocessing": "int"}} if "categorical" in feature_groups else {}
+    )
+    embedding_info = {"text": {"dimension": 3}} if "embeddings" in feature_groups else {}
+    model = Trompt(
+        feature_information=({}, categorical_info, embedding_info),
+        num_classes=num_classes,
+        config=TromptConfig(d_model=8, P=4, n_cycles=2),
+    )
+    categories = [torch.tensor([[0], [1], [0], [1]])] if categorical_info else []
+    embeddings = [torch.ones(4, 3)] if embedding_info else []
+    predictions = model([], categories, embeddings)
+
+    expected_shape = (4, 2, num_classes) if num_classes > 1 else (4, 2)
+    assert predictions.shape == expected_shape
+    assert torch.isfinite(predictions).all()
+    predictions.sum().backward()
+    assert model.init_rec.grad is not None
+    assert torch.isfinite(model.init_rec.grad).all()
 
 
 @pytest.mark.smoke
@@ -367,3 +488,31 @@ def test_model_defines_key_attributes(model_class):
     expected_attrs = ["returns_ensemble"]
     for attr in expected_attrs:
         assert hasattr(model, attr), f"{model_class.__name__} should define '{attr}'."
+
+
+@pytest.mark.parametrize(
+    "num_blocks, expected_widths",
+    [
+        (0, []),
+        (1, [(16, 8)]),
+        (2, [(16, 8), (8, 4)]),
+        (3, [(16, 8), (8, 4), (4, 4)]),
+        (4, [(16, 8), (8, 4), (4, 4), (4, 4)]),
+        (5, [(16, 8), (8, 4), (4, 4), (4, 4), (4, 4)]),
+    ],
+    ids=["0-blocks", "1-block", "2-blocks", "3-blocks", "4-blocks", "5-blocks"],
+)
+def test_resnet_blocks_follow_layer_sizes_for_any_num_blocks(num_blocks, expected_widths):
+    model_class = next(model_class for model_class in model_classes if model_class.__name__ == "ResNet")
+    config = get_model_config(model_class)
+    config.layer_sizes = [16, 8, 4]
+    config.num_blocks = num_blocks
+    model = model_class(
+        ({f"value_{index}": {"dimension": 1} for index in range(3)}, {}, {}), num_classes=2, config=config
+    )
+    widths = [(block.linear1.in_features, block.linear1.out_features) for block in model.blocks]
+    assert widths == expected_widths
+    assert model.output_layer.in_features == (expected_widths[-1][1] if expected_widths else 16)
+    output = model([torch.randn(5, 1) for _ in range(3)], [], [])
+    assert output.shape == (5, 2)
+    output.sum().backward()

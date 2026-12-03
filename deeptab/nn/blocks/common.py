@@ -639,8 +639,19 @@ class EmbeddingLayer(nn.Module):
         cat_feature_info : dict
             Dictionary where keys are categorical feature names and values are the number of categories
             for each feature.
+        emb_feature_info : dict
+            Dictionary where keys are external embedding feature names and values describe their
+            dimensions.
         config : Config
             Configuration object containing all required settings.
+
+        Attributes
+        ----------
+        seq_len : int
+            Number of feature tokens: one per numerical, categorical and external embedding feature.
+        n_tokens : int
+            Length of the token sequence returned by :meth:`forward`: ``seq_len``, plus one when
+            ``use_cls`` adds a CLS token.
         """
         super().__init__()
 
@@ -659,8 +670,11 @@ class EmbeddingLayer(nn.Module):
         self.embedding_bias = getattr(config, "embedding_bias", False)
         self.cat_encoding = getattr(config, "cat_encoding", "int")
 
-        # Sequence length
-        self.seq_len = len(num_feature_info) + len(cat_feature_info)
+        # Sequence length: one token per numerical, categorical, and external
+        # embedding feature. n_tokens additionally counts the CLS token, so it
+        # matches the sequence length returned by forward().
+        self.seq_len = len(num_feature_info) + len(cat_feature_info) + len(emb_feature_info)
+        self.n_tokens = self.seq_len + int(self.use_cls)
 
         # Initialize numerical embeddings based on embedding_type
         if self.embedding_type == "ndt":
@@ -675,7 +689,7 @@ class EmbeddingLayer(nn.Module):
                 n_features=len(num_feature_info),
                 d_embedding=self.d_model,
                 n_frequencies=getattr(config, "n_frequencies", 48),
-                frequency_init_scale=getattr(config, "frequency_init_scale", 0.01),
+                frequency_init_scale=getattr(config, "frequencies_init_scale", 0.01),
                 activation=True,
                 lite=getattr(config, "plr_lite", False),
             )
@@ -850,6 +864,25 @@ class EmbeddingLayer(nn.Module):
 
         return x
 
+    def feature_permutation(self):
+        """Draw a random permutation of the feature tokens returned by :meth:`forward`.
+
+        Every feature token (numerical, categorical, and external embedding
+        features) is shuffled, while the CLS token, when enabled, keeps its
+        configured position so that ``"cls"`` pooling still finds it.
+
+        Returns
+        -------
+        Tensor
+            Index tensor of length ``n_tokens`` for the sequence dimension.
+        """
+        perm = torch.randperm(self.seq_len)
+        if not self.use_cls:
+            return perm
+        if self.cls_position == 0:
+            return torch.cat([torch.zeros(1, dtype=perm.dtype), perm + 1])
+        return torch.cat([perm, torch.full((1,), self.seq_len, dtype=perm.dtype)])
+
     def check_plr_embedding_compatibility(self, feature_info: tuple):
         # List of incompatible preprocessing terms for PLR embedding
         incompatible_terms = ["ple", "one-hot", "polynomial", "splines", "sigmoid", "rbf"]
@@ -885,10 +918,40 @@ class _CategoricalAsContinuous(nn.Module):
         return x
 
 
+def _random_signs_(tensor: torch.Tensor) -> torch.Tensor:
+    """Fill *tensor* in place with random ``-1``/``+1`` values.
+
+    Used as the ``"random-signs"`` scaling initialization of the batch-ensemble
+    layers. Like the ``torch.nn.init`` functions it modifies its argument, so the
+    ensemble scaling parameters do not keep the memory they were allocated with.
+    """
+    with torch.no_grad():
+        return tensor.copy_(torch.bernoulli(torch.full_like(tensor, 0.5)) * 2 - 1)
+
+
 class LinearBatchEnsembleLayer(nn.Module):
     """A configurable BatchEnsemble layer that supports optional input scaling, output scaling,
     and output bias terms as per the 'BatchEnsemble' paper.
     It provides initialization options for scaling terms to diversify ensemble members.
+
+    Parameters
+    ----------
+    in_features : int
+        Number of input features.
+    out_features : int
+        Number of output features.
+    ensemble_size : int
+        Number of ensemble members.
+    ensemble_scaling_in : bool, default=True
+        Whether to use input scaling for each ensemble member.
+    ensemble_scaling_out : bool, default=True
+        Whether to use output scaling for each ensemble member.
+    ensemble_bias : bool, default=False
+        Whether to use a unique bias term for each ensemble member.
+    scaling_init : {'ones', 'random-signs', 'normal'}, default='ones'
+        Initialization of the scaling factors: ``'ones'`` sets them to 1,
+        ``'random-signs'`` draws each from {-1, +1} with equal probability,
+        and ``'normal'`` draws them from N(0, 1).
     """
 
     def __init__(
@@ -899,7 +962,7 @@ class LinearBatchEnsembleLayer(nn.Module):
         ensemble_scaling_in: bool = True,
         ensemble_scaling_out: bool = True,
         ensemble_bias: bool = False,
-        scaling_init: Literal["ones", "random-signs"] = "ones",
+        scaling_init: Literal["ones", "random-signs", "normal"] = "ones",
     ):
         super().__init__()
         self.in_features = in_features
@@ -928,7 +991,7 @@ class LinearBatchEnsembleLayer(nn.Module):
         # Initialize scaling factors r and s based on selected initialization
         scaling_init_fn = {
             "ones": nn.init.ones_,
-            "random-signs": lambda x: torch.sign(torch.randn_like(x)),
+            "random-signs": _random_signs_,
             "normal": lambda x: nn.init.normal_(x, mean=0.0, std=1.0),
         }
 
@@ -1002,6 +1065,10 @@ class RNNBatchEnsembleLayer(nn.Module):
             Whether to use output scaling for each ensemble member.
         ensemble_bias : bool, default=False
             Whether to use a unique bias term for each ensemble member.
+        scaling_init : {'ones', 'random-signs', 'normal'}, default='ones'
+            Initialization of the scaling factors: ``'ones'`` sets them to 1,
+            ``'random-signs'`` draws each from {-1, +1} with equal probability,
+            and ``'normal'`` draws them from N(0, 1).
         """
         super().__init__()
         self.input_size = input_size
@@ -1028,7 +1095,7 @@ class RNNBatchEnsembleLayer(nn.Module):
         # Initialize scaling factors r and s based on selected initialization
         scaling_init_fn = {
             "ones": nn.init.ones_,
-            "random-signs": lambda x: torch.sign(torch.randn_like(x)),
+            "random-signs": _random_signs_,
             "normal": lambda x: nn.init.normal_(x, mean=0.0, std=1.0),
         }
 
@@ -1287,7 +1354,7 @@ class MultiHeadAttentionBatchEnsemble(nn.Module):
         # Initialize scaling factors r and s based on selected initialization
         scaling_init_fn = {
             "ones": nn.init.ones_,
-            "random-signs": lambda x: torch.sign(torch.randn_like(x)),
+            "random-signs": _random_signs_,
             "normal": lambda x: nn.init.normal_(x, mean=0.0, std=1.0),
         }
 

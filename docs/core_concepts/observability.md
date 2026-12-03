@@ -98,6 +98,9 @@ The run identifier combines a timestamp and a short hash, so concurrent or repea
 | `mlflow_log_model`         | `True`           | Upload model checkpoints as MLflow artifacts.                                         |
 | `logger`                   | `None`           | A user-provided Lightning logger appended alongside any built-in trackers.            |
 
+`mlflow_artifact_location` accepts a local path or an explicit URI. DeepTab
+passes local paths to MLflow as `file://` URIs so they work on Windows too.
+
 ```{note}
 `experiment_trackers` is a list, not a single string. Pass `["tensorboard"]`, `["mlflow"]`, or `["mlflow", "tensorboard"]` to activate one or both.
 ```

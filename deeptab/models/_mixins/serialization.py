@@ -10,7 +10,7 @@ refitting. Use :meth:`save` / :meth:`load` for fitted-model persistence.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import lightning as pl
 import torch
@@ -108,10 +108,14 @@ class _SerializationMixin:
 
         self._emit_event("save_started", path=path)
         _warn_extension(path)
-        bundle = build_save_bundle(self, lss=False, family=None)
+        bundle = self._build_save_bundle()
         torch.save(bundle, path)
         self._emit_event("save_completed", path=path)
         return path
+
+    def _build_save_bundle(self) -> dict[str, Any]:
+        """Return the artifact bundle written by :meth:`save`."""
+        return build_save_bundle(self, lss=False, family=None)
 
     @classmethod
     def load(cls, path: str, device: str = "cpu"):
@@ -164,7 +168,9 @@ class _SerializationMixin:
         _warn_extension(path)
         map_location = resolve_inference_accelerator(device)[2]
         bundle = torch.load(path, weights_only=False, map_location=map_location)
-        return cls._load_from_bundle(bundle, device=device, path=path)
+        # Rebuild with the saved class's own loader, whichever class load() is
+        # called on: an LSS artifact needs the LSS reconstruction and vice versa.
+        return bundle.get("_class", cls)._load_from_bundle(bundle, device=device, path=path)
 
     @classmethod
     def _load_from_bundle(cls, bundle, device: str = "cpu", *, path: str | None = None):

@@ -1,4 +1,3 @@
-import numpy as np
 import torch
 
 from deeptab.core import BaseModel
@@ -15,10 +14,9 @@ class Mambular(BaseModel):
 
     Parameters
     ----------
-    cat_feature_info : dict
-        Dictionary containing information about categorical features, including their names and dimensions.
-    num_feature_info : dict
-        Dictionary containing information about numerical features, including their names and dimensions.
+    feature_information : tuple
+        A tuple containing feature information for numerical, categorical, and
+        embedding features.
     num_classes : int, optional
         The number of output classes or target dimensions for regression, by default 1.
     config : MambularConfig, optional
@@ -53,7 +51,7 @@ class Mambular(BaseModel):
 
     def __init__(
         self,
-        feature_information: tuple,  # Expecting (cat_feature_info, num_feature_info, embedding_feature_info)
+        feature_information: tuple,  # Expecting (num_feature_info, cat_feature_info, embedding_feature_info)
         num_classes=1,
         config: MambularConfig = MambularConfig(),  # noqa: B008
         **kwargs,
@@ -81,10 +79,10 @@ class Mambular(BaseModel):
         )
 
         if self.hparams.shuffle_embeddings:
-            self.register_buffer("perm", torch.randperm(self.embedding_layer.seq_len))
+            self.register_buffer("perm", self.embedding_layer.feature_permutation())
 
         # pooling
-        n_inputs = np.sum([len(info) for info in feature_information])
+        n_inputs = self.embedding_layer.n_tokens
         self.initialize_pooling_layers(config=config, n_inputs=n_inputs, hidden_size=self.hparams.d_model)
 
     def forward(self, *data):

@@ -1,13 +1,13 @@
-import os
-import uuid
+import time
 import warnings
 from collections.abc import Callable
 from copy import deepcopy
+from typing import Any
 
 import lightning as pl
 import numpy as np
 import torch
-from lightning.pytorch.callbacks import Callback, EarlyStopping, ModelCheckpoint, ModelSummary
+from lightning.pytorch.callbacks import EarlyStopping, ModelCheckpoint
 
 from deeptab.configs import TrainerConfig
 from deeptab.core.exceptions import invalid_data_error, not_fitted_error, unsupported_param_error
@@ -24,8 +24,32 @@ from deeptab.core.sklearn_compat import ensure_dataframe, set_input_feature_attr
 from deeptab.data.datamodule import TabularDataModule
 from deeptab.distributions import get_distribution
 from deeptab.metrics import get_default_metrics_dict
+from deeptab.models._mixins.fit import _build_trainer_callbacks
 from deeptab.models.base import SklearnBase, _validate_fit_inputs
 from deeptab.training import TaskModel
+
+
+def _as_numpy(value):
+    """Return *value* as a NumPy array; tensors are moved to the CPU first."""
+    return value.detach().cpu().numpy() if isinstance(value, torch.Tensor) else np.asarray(value)
+
+
+def _same_family_options(options: dict, stored: dict) -> bool:
+    """Compare family options, treating arrays and tensors (e.g. quantile levels) by value.
+
+    A plain ``options != stored`` raises for array values, because NumPy and
+    torch cannot turn an element-wise comparison into a single truth value.
+    """
+    if options.keys() != stored.keys():
+        return False
+    for key, value in options.items():
+        other = stored[key]
+        if isinstance(value, np.ndarray | torch.Tensor) or isinstance(other, np.ndarray | torch.Tensor):
+            if not np.array_equal(_as_numpy(value), _as_numpy(other)):
+                return False
+        elif value != other:
+            return False
+    return True
 
 
 class SklearnBaseLSS(SklearnBase):
@@ -59,7 +83,9 @@ class SklearnBaseLSS(SklearnBase):
                 raise ValueError("Dirichlet num_classes must match the number of target components")
             options["num_classes"] = count
         if not allow_change:
-            if family != getattr(self, "family_name", None) or options != getattr(self, "distributional_kwargs_", {}):
+            if family != getattr(self, "family_name", None) or not _same_family_options(
+                options, getattr(self, "distributional_kwargs_", {})
+            ):
                 raise ValueError("Changing the distribution family or options requires rebuild=True")
             return
         self.family = get_distribution(family, **options)
@@ -137,8 +163,13 @@ class SklearnBaseLSS(SklearnBase):
         Returns
         -------
         self : object
-            The built distributional regressor.
+            The built distributional regressor. Its weights are untrained, so
+            the estimator counts as unfitted (``predict()`` raises
+            ``NotFittedError``) until ``fit()`` completes.
         """
+        # The rebuilt network has untrained weights, so a previous fit() no
+        # longer describes this estimator until it is fitted again.
+        self._mark_unfitted()
         if dataloader_kwargs is None:
             dataloader_kwargs = {}
         self._configure_distribution(y, family, distributional_kwargs)
@@ -176,7 +207,7 @@ class SklearnBaseLSS(SklearnBase):
         if hasattr(y, "values"):
             y = y.values
         if X_val is not None:
-            X_val = ensure_dataframe(X_val)
+            X_val = ensure_dataframe(X_val, context="validation")
             if y_val is not None and hasattr(y_val, "values"):
                 y_val = y_val.values
         if self.family_name == "categorical":
@@ -202,7 +233,10 @@ class SklearnBaseLSS(SklearnBase):
         )
         self._data_module.input_columns_ = self.input_columns_
 
+        _t_data = time.monotonic()
         self._data_module.preprocess_data(X, y, X_val, y_val, val_size=val_size, random_state=random_state)
+        self._emit_data_created(val_size=val_size, started=_t_data)
+        _t_model = time.monotonic()
 
         # After the first build, self._estimator holds the model *instance*
         # (assigned below). Resolve back to the class so repeated builds
@@ -247,6 +281,7 @@ class SklearnBaseLSS(SklearnBase):
 
         self._built = True
         self._estimator = self._task_model.estimator
+        self._emit_model_created(started=_t_model)
 
         return self
 
@@ -473,6 +508,7 @@ class SklearnBaseLSS(SklearnBase):
 
         self._configure_distribution(y, family, distributional_kwargs, allow_change=rebuild)
         self.is_fitted_ = False
+        _run_dir_name = self._start_fit_run(X)
 
         if rebuild:
             self.build_model(
@@ -506,6 +542,16 @@ class SklearnBaseLSS(SklearnBase):
                 mode=mode,
             )
 
+        # Attach the experiment-tracker loggers of the ObservabilityConfig (or
+        # no logger at all, so Lightning writes no stray lightning_logs/),
+        # unless the caller passed `logger=` explicitly.
+        if "logger" not in trainer_kwargs:
+            from deeptab.models._mixins.fit import _build_trainer_loggers
+
+            trainer_kwargs["logger"] = _build_trainer_loggers(
+                getattr(self, "_observability_config", None), _run_dir_name
+            )
+
         early_stop_callback = EarlyStopping(
             monitor=monitor,
             min_delta=0.00,
@@ -515,42 +561,21 @@ class SklearnBaseLSS(SklearnBase):
             check_on_train_epoch_end=True if monitor.startswith("train_") else None,
         )
 
-        # An explicit checkpoint_path is used as-is. Otherwise, isolate each run
-        # under its own unique, timestamped sub-directory of the default
-        # checkpoint_path (rather than writing directly into it) so that
-        # parametrized/back-to-back fits across different estimator classes
-        # never collide on the same "best_model" filename.
-        from deeptab.core.observability import timestamped_run_label
-
         checkpoint_callback = ModelCheckpoint(
             monitor=monitor,
             mode=mode,
             save_on_train_epoch_end=True if monitor.startswith("train_") else None,
             save_top_k=1,
-            dirpath=checkpoint_path
-            if _checkpoint_path_explicit
-            else os.path.join(checkpoint_path, timestamped_run_label(uuid.uuid4().hex[:8])),
+            dirpath=self._checkpoint_dir(checkpoint_path, explicit=_checkpoint_path_explicit),
             filename="best_model",
         )
 
-        # Merge any caller-supplied `callbacks=` (e.g. a custom LR logger, an
-        # Optuna pruning callback) with the built-in ones instead of colliding
-        # with them as a duplicate `pl.Trainer(callbacks=...)` keyword. A
-        # single Callback instance is accepted too, matching Lightning's own
-        # `callbacks` contract.
-        _user_callbacks = trainer_kwargs.pop("callbacks", None) or []
-        if isinstance(_user_callbacks, Callback):
-            _user_callbacks = [_user_callbacks]
-
-        # Initialize the trainer and train the model
+        # Initialize the trainer and train the model. Any caller-supplied
+        # `callbacks=` (e.g. a custom LR logger, an Optuna pruning callback)
+        # are merged with the built-in ones.
         self._trainer = pl.Trainer(
             max_epochs=max_epochs,
-            callbacks=[
-                early_stop_callback,
-                checkpoint_callback,
-                ModelSummary(max_depth=2),
-                *_user_callbacks,
-            ],
+            callbacks=_build_trainer_callbacks([early_stop_callback, checkpoint_callback], trainer_kwargs),
             **trainer_kwargs,
         )
 
@@ -566,15 +591,21 @@ class SklearnBaseLSS(SklearnBase):
             _warmup_feats, _ = next(iter(self._data_module.train_dataloader()))  # type: ignore[union-attr]
             self._task_model.estimator(*_warmup_feats)  # type: ignore[union-attr]
 
+        _t_train = time.monotonic()
+        self._emit_train_started(
+            max_epochs=max_epochs, batch_size=batch_size, lr=lr, patience=patience, val_size=val_size
+        )
         self._trainer.fit(self._task_model, self._data_module)  # type: ignore
 
         self._best_model_path = checkpoint_callback.best_model_path
+        _best_epoch: int | None = None
         if self._best_model_path:
             torch.serialization.add_safe_globals([type(self.config)])
             checkpoint = torch.load(self._best_model_path, weights_only=False)
             self._task_model.load_state_dict(checkpoint["state_dict"])  # type: ignore
+            _best_epoch = checkpoint.get("epoch")
 
-        self.is_fitted_ = True
+        self._finish_fit_run(X, checkpoint_callback, best_epoch=_best_epoch, train_started=_t_train)
         return self
 
     def predict(self, X, raw=False, device=None):
@@ -784,7 +815,7 @@ class SklearnBaseLSS(SklearnBase):
     # Persistence
     # ------------------------------------------------------------------
 
-    def save(self, path: str) -> None:
+    def save(self, path: str | None = None) -> str:
         """Save the fitted model to *path*.
 
         The bundle written by this method can be restored with
@@ -804,26 +835,38 @@ class SklearnBaseLSS(SklearnBase):
 
         Parameters
         ----------
-        path : str
-            Destination file path (e.g. ``"model.pt"``).
+        path : str or None, default=None
+            Destination file path (e.g. ``"model.pt"``).  When ``None``
+            and a run directory is active (i.e. an ``ObservabilityConfig``
+            that creates a run dir was attached before ``fit()``), the model is
+            saved to ``<run_dir>/artifacts/model.deeptab`` automatically.
+            When no run dir is active either, raises ``ValueError``.
+
+        Returns
+        -------
+        str
+            The resolved path the bundle was written to.
 
         Raises
         ------
         ValueError
-            If the model has not been fitted yet or a required candidate bank
-            is missing or incompatible.
+            If the model has not been fitted yet, or *path* is ``None``
+            and no run directory is active.
+            Also raised if a required candidate bank is missing or incompatible.
 
         Examples
         --------
         >>> model = MLPLSS()
         >>> model.fit(X_train, y_train, family="normal")
-        >>> model.save("my_lss_model.deeptab")
-        >>> loaded = MLPLSS.load("my_lss_model.deeptab")
+        >>> saved_path = model.save("my_lss_model.deeptab")
+        >>> loaded = MLPLSS.load(saved_path)
         >>> predictions = loaded.predict(X_test)
         """
-        _warn_extension(path)
-        bundle = build_save_bundle(self, lss=True, family=self.family_name)
-        torch.save(bundle, path)
+        return super().save(path)
+
+    def _build_save_bundle(self) -> dict[str, Any]:
+        """Return the artifact bundle written by :meth:`save`, including the distribution family."""
+        return build_save_bundle(self, lss=True, family=self.family_name)
 
     @classmethod
     def load(cls, path: str, device: str = "cpu"):
@@ -844,10 +887,11 @@ class SklearnBaseLSS(SklearnBase):
         Returns
         -------
         estimator
-            A fully reconstructed, ready-to-predict estimator. Exposes
-            ``artifact_metadata_``, ``architecture_metadata_``,
-            ``feature_schema_``, ``input_columns_``, ``task_info_``,
-            ``classes_``, and ``versions_`` attributes after loading.
+            A fully reconstructed, ready-to-predict estimator of the same type
+            that was saved. Exposes ``artifact_metadata_``,
+            ``architecture_metadata_``, ``feature_schema_``, ``input_columns_``,
+            ``task_info_``, ``classes_``, and ``versions_`` attributes after
+            loading.
 
         Raises
         ------
@@ -875,7 +919,9 @@ class SklearnBaseLSS(SklearnBase):
         _warn_extension(path)
         map_location = resolve_inference_accelerator(device)[2]
         bundle = torch.load(path, weights_only=False, map_location=map_location)
-        return cls._load_from_bundle(bundle, device=device, path=path)
+        # Rebuild with the saved class's own loader, whichever class load() is
+        # called on: an LSS artifact needs the LSS reconstruction and vice versa.
+        return bundle.get("_class", cls)._load_from_bundle(bundle, device=device, path=path)
 
     @classmethod
     def _load_from_bundle(cls, bundle, device: str = "cpu", *, path: str | None = None):

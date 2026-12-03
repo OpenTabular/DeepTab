@@ -1,4 +1,3 @@
-import numpy as np
 import torch
 import torch.nn as nn
 
@@ -17,10 +16,9 @@ class TabTransformer(BaseModel):
 
     Parameters
     ----------
-    cat_feature_info : dict
-        Dictionary containing information about categorical features.
-    num_feature_info : dict
-        Dictionary containing information about numerical features.
+    feature_information : tuple
+        A tuple containing feature information for numerical, categorical, and
+        embedding features.
     num_classes : int, optional
         Number of output classes (default is 1).
     config : TabTransformerConfig, optional
@@ -40,10 +38,6 @@ class TabTransformer(BaseModel):
         Factor by which the learning rate will be reduced.
     pooling_method : str
         Method to pool the features.
-    cat_feature_info : dict
-        Dictionary containing information about categorical features.
-    num_feature_info : dict
-        Dictionary containing information about numerical features.
     embedding_activation : callable
         Activation function for embeddings.
     encoder: callable
@@ -113,10 +107,10 @@ class TabTransformer(BaseModel):
         )
 
         # pooling
-        # Only cat/embedding features pass through the encoder whose output
-        # gets pooled (numerical features are concatenated in separately),
-        # so n_inputs excludes num_feature_info.
-        n_inputs = int(np.sum([len(info) for info in feature_information[1:]]))
+        # Only cat/embedding features (plus the CLS token, if enabled) pass
+        # through the encoder whose output gets pooled (numerical features are
+        # concatenated in separately), so n_inputs excludes num_feature_info.
+        n_inputs = self.embedding_layer.n_tokens
         self.initialize_pooling_layers(config=config, n_inputs=n_inputs, hidden_size=self.hparams.d_model)
 
     def forward(self, *data):

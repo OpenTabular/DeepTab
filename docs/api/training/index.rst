@@ -102,16 +102,21 @@ pushing apart rows that are far. Pairs are built from the labels: same-class row
 rest form negatives. It is most useful on **small or label-scarce datasets**,
 where good embeddings are hard to learn from the supervised signal alone.
 
-Only embedding-based architectures support it. The backbone must expose
-``embedding_layer``, ``encode()``, ``pool_sequence()``, and
-``get_embedding_state_dict()`` (for example ``FTTransformerClassifier``,
-``TabTransformerClassifier``, ``MambularClassifier``). Architectures without an
-embedding layer (MLP, ResNet) raise ``ArchitectureRequirementError``.
+Only architectures with an embedding layer *and* a contextualizing block
+(``mamba``, ``rnn``/``lstm`` or ``encoder``) support it: Mambular,
+MambAttention, FTTransformer, TabTransformer, SAINT and TabulaRNN. The
+high-level ``pretrain()`` raises ``ValueError`` for models without an embedding
+layer (for example MLP, ResNet, NODE, TabM) and for embedding models without a
+contextualizing block (AutoInt, ENODE). The low-level :func:`pretrain_embeddings`
+raises ``ArchitectureRequirementError`` when the backbone has no
+``embedding_layer``, and the same ``ValueError`` as ``pretrain()`` when it has
+no contextualizing block.
 
 High-level API (recommended)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Every embedding-based estimator exposes ``pretrain()``. Build the model first so
+``pretrain()`` is available on the ``*Classifier`` and ``*Regressor``
+estimators; the ``*LSS`` estimators do not expose it. Build the model first so
 the backbone and data pipeline exist, warm-start the embeddings in place, then
 fit as usual:
 
@@ -166,10 +171,16 @@ pooling), use :class:`ContrastivePretrainer` directly.
 
 .. note::
 
-   Pairs are formed **within each batch**. For classification, a batch must
-   contain at least two classes; pretraining raises a ``ValueError`` if any
-   sample has no same-class or no different-class neighbor. Use a batch size
+   Pairs are formed **within each batch**. For classification, a sample acts as
+   an anchor only when its batch holds at least one same-class and one
+   different-class neighbor; other samples are skipped, and pretraining raises a
+   ``ValueError`` only when no sample in a batch qualifies. Use a batch size
    large enough to cover the classes, or a stratified sampler.
+
+   Batches too small to form any pair are skipped rather than raising: a
+   one-row batch (for example the last batch of an epoch) and, for
+   classification, a two-row batch, where no sample can have both a same-class
+   and a different-class neighbor.
 
 See Also
 --------

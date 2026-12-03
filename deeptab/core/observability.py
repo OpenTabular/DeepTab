@@ -63,7 +63,7 @@ class ObservabilityConfig:
         │           ├── lifecycle.jsonl ← structured event log
         │           ├── summary.json    ← final metrics
         │           └── checkpoints/
-        │               └── best.ckpt
+        │               └── best_model.ckpt
         ├── tensorboard/
         │   └── <experiment_name>/
         │       └── <YYYYMMDD_HHMMSS>_<run_id>/
@@ -104,15 +104,17 @@ class ObservabilityConfig:
         Root directory for TensorBoard event files.  Resolved to
         ``<root_dir>/tensorboard`` when empty.
     tensorboard_name : str, default="deeptab"
-        Sub-directory / experiment label inside ``tensorboard_save_dir``.
+        Reserved; currently unused. TensorBoard event files go to
+        ``<tensorboard_save_dir>/<experiment_name>/<YYYYMMDD_HHMMSS>_<run_id>/``.
     mlflow_experiment_name : str, default="deeptab"
         Name of the MLflow experiment.
     mlflow_tracking_uri : str, default=""
         MLflow tracking-server URI.  Resolved to
         ``sqlite:///<root_dir>/mlflow/backend/mlflow.db`` when empty.
     mlflow_artifact_location : str, default=""
-        Root artifact store path.  Resolved to
-        ``<root_dir>/mlflow/artifacts`` when empty.
+        Root artifact store path or URI. Resolved to
+        ``<root_dir>/mlflow/artifacts`` when empty. Local paths are passed
+        to MLflow as file URIs.
     mlflow_run_name : str or None, default=None
         Human-readable label for the run.
     mlflow_log_model : bool, default=True
@@ -370,9 +372,18 @@ def build_structlog_logger(config: ObservabilityConfig, run_dir: str | None = No
                     return int(o)
                 if isinstance(o, _np.floating):
                     return float(o)
+                if isinstance(o, _np.bool_):
+                    return bool(o)
+                if isinstance(o, _np.ndarray):
+                    return o.tolist()
             except ImportError:
                 pass
-            return super().default(o)
+            if isinstance(o, os.PathLike):
+                return os.fspath(o)
+            # Logging an event must never make the operation that emitted it
+            # fail, so any other value is recorded by its string form, as in
+            # write_run_summary() and write_run_config().
+            return str(o)
 
     # -----------------------------------------------------------------------
     # File handle — opened once per run, line-buffered
@@ -470,6 +481,7 @@ def build_lightning_loggers(
         If ``experiment_trackers`` contains an unrecognised tracker name.
     """
     import os
+    from pathlib import Path
     from urllib.parse import urlparse
 
     from deeptab.core.optional_deps import require_mlflow, require_tensorboard
@@ -488,15 +500,20 @@ def build_lightning_loggers(
                 if database_path != ":memory:" and database_parent:
                     os.makedirs(database_parent, exist_ok=True)
 
-            # Ensure the artifact location directory exists
-            if config.mlflow_artifact_location:
-                os.makedirs(config.mlflow_artifact_location, exist_ok=True)
+            artifact_location = config.mlflow_artifact_location
+            if artifact_location and (
+                os.path.splitdrive(artifact_location)[0] or not urlparse(artifact_location).scheme
+            ):
+                # MLflow can mistake a Windows drive letter for a URI scheme.
+                artifact_dir = Path(artifact_location)
+                artifact_dir.mkdir(parents=True, exist_ok=True)
+                artifact_location = artifact_dir.absolute().as_uri()
             loggers.append(
                 MLFlowLogger(
                     experiment_name=config.mlflow_experiment_name,
                     tracking_uri=config.mlflow_tracking_uri,
                     run_name=config.mlflow_run_name,
-                    artifact_location=config.mlflow_artifact_location or None,
+                    artifact_location=artifact_location or None,
                     log_model=config.mlflow_log_model,
                 )
             )
