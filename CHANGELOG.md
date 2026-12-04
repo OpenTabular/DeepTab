@@ -15,6 +15,12 @@ Target: v2.1.1.
 
 - DeepTab keeps Python 3.11-3.13 and `pretab>=1.0,<2.0`. PreTab 1.1 works with
   the existing preprocessing API. Upgrading from PreTab 1.0 is optional.
+- Refitting with PreTab 1.1 can change results, because DeepTab places bins
+  with target-aware CART by default and
+  [PreTab 1.1](https://github.com/OpenTabular/PreTab/releases/tag/v1.1.0)
+  ranks CART splits differently. Fitted widths stay the same, and saved models
+  predict the same after the upgrade. Record the PreTab version with your
+  results and compare scores only within one version.
 - The `mlflow`, `tracking`, and `all` extras require MLflow >=3.9,<4.0 to work
   with SQLAlchemy 2.1. Update any older MLflow pin before upgrading those
   extras. Core-only installs do not gain an MLflow dependency (#625).
