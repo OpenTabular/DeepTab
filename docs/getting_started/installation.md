@@ -10,13 +10,15 @@
 pip install deeptab
 ```
 
-This installs DeepTab with its core dependencies, including PyTorch, Lightning, and preprocessing tools. Logging, tracking, and native TabR retrieval use separate extras.
+This installs DeepTab with its core dependencies, including PyTorch, Lightning,
+and PreTab for preprocessing. Logging, tracking, and native TabR retrieval use
+separate extras.
 
 **Verify installation:**
 
 ```python
 import deeptab
-print(deeptab.__version__)  # e.g., "2.0.0"
+print(deeptab.__version__)
 ```
 
 ## Supported Platforms
@@ -68,6 +70,13 @@ DeepTab requires NumPy 2, pandas >=2.2.2, SciPy >=1.16, Torch >=2.13,<2.15,
 Lightning >=2.6.6,<3, Accelerate >=1.15,<2, and setuptools >=83,<84. The patched
 dependency floors replace older compatibility pins with reported vulnerabilities.
 Do not force older versions with `--no-deps`.
+
+DeepTab 2.1.1 uses `pretab>=1.0,<2.0`. PreTab 1.1 works with the existing
+preprocessing API, and you do not need to upgrade an environment that already
+uses PreTab 1.0. If you train on an array and later pass a DataFrame for
+validation, prediction, or continued training, keep the same feature order:
+DeepTab matches columns by position when the training input has no feature names.
+Training with named columns still requires matching names and order.
 
 TensorBoard extras require >=2.21,<3. Earlier versions can fail hyperparameter
 event writing with NumPy 2 or import the removed `pkg_resources` module with

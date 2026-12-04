@@ -38,6 +38,12 @@ The authoritative version constraints live in [`pyproject.toml`](https://github.
 - **PyTorch, Lightning, NumPy, pandas, scikit-learn, torchmetrics, scipy, PreTab** are core dependencies with declared version ranges; `poetry.lock` records exact development versions. NumPy 1.x is **not** supported.
 - **delu, faiss-cpu** are model-specific dependencies installed only by the `tabr` extra. The default install and the `all` observability bundle exclude them.
 
+DeepTab 2.1.1 declares `pretab>=1.0,<2.0` and works with PreTab 1.0 and 1.1
+through the existing preprocessing API, without adopting PreTab 1.1's new
+schema-based pipeline. The development lock uses PreTab 1.0.0 for reproducible
+locked tests. It does not pin `pip install deeptab`: pip and the dependency
+endpoint jobs resolve PreTab from the wheel's metadata.
+
 DeepTab targets a tested support window, informed by [SPEC 0](https://scientific-python.org/specs/spec-0000/) used by the broader scientific Python ecosystem:
 
 - **Python**: maintain a three-minor window, currently 3.11-3.13. A new upstream release is not admitted automatically: compatible dependencies and release checks must pass first. Review older versions near upstream end of life, no earlier than 42 months after release, and announce removals in the release notes.

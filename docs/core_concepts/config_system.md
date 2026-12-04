@@ -137,7 +137,9 @@ An inherited field does not imply identical behavior in every architecture. For 
 
 ## Preprocessing Config
 
-`PreprocessingConfig` is a thin wrapper around the fields PreTab 1.0's `Preprocessor` accepts. Fields set to `None` are omitted, leaving the preprocessor's own default in effect.
+`PreprocessingConfig` forwards supported settings to PreTab's `Preprocessor`.
+The same configuration API works with PreTab 1.0 and 1.1 in DeepTab 2.1.1.
+Fields set to `None` are omitted, leaving the preprocessor's own default in effect.
 
 ```python
 from deeptab.configs import PreprocessingConfig

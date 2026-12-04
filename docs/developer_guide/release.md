@@ -146,19 +146,23 @@ checks do not replace the hosted platform and dependency matrices.
 
 ## 6. Version bump
 
-The version bump is driven entirely by [Commitizen](https://commitizen-tools.github.io/commitizen/). The increment (MAJOR / MINOR / PATCH) is inferred from the conventional-commit messages since the last tag, the version in `pyproject.toml` is updated, and the matching `CHANGELOG.md` section is generated and committed with a tag. The current recipes create lightweight tags unless `--annotated-tag` is supplied.
+[Commitizen](https://commitizen-tools.github.io/commitizen/) infers the increment
+(MAJOR / MINOR / PATCH) from conventional commits since the last tag. It updates
+the version in `pyproject.toml` and creates a commit and tag. It does not edit
+`CHANGELOG.md`. The recipes create lightweight tags unless `--annotated-tag`
+is supplied.
 
 ```{important}
-Always run `--dry-run` first and review the proposed version and CHANGELOG entries carefully before applying the bump.
+Run `--dry-run` first and check the proposed version. Review the changelog
+separately before applying the bump.
 ```
 
-The following Commitizen settings in `pyproject.toml` shape this behaviour:
+The release recipes rely on these Commitizen settings in `pyproject.toml`:
 
-| Setting                      | Value  | Effect                                                                                        |
-| ---------------------------- | ------ | --------------------------------------------------------------------------------------------- |
-| `prerelease_offset`          | `1`    | Prereleases start at `rc1` (not the default `rc0`)                                            |
-| `changelog_merge_prerelease` | `true` | On the stable bump, all `rcN` CHANGELOG sections are rolled up into a single `vX.Y.Z` section |
-| `update_changelog_on_bump`   | `true` | `CHANGELOG.md` is regenerated automatically on every bump                                     |
+| Setting                    | Value   | Effect                                       |
+| -------------------------- | ------- | -------------------------------------------- |
+| `prerelease_offset`        | `1`     | Prereleases start at `rc1` instead of `rc0`. |
+| `update_changelog_on_bump` | `false` | Maintainers edit `CHANGELOG.md` by hand.     |
 
 The bump commands are wrapped in `just` recipes so the correct Commitizen flags are applied consistently:
 
@@ -186,7 +190,8 @@ Commitizen can only infer the target version from commits. For a **major** relea
 just bump-rc-preview
 ```
 
-Confirm the proposed tag (e.g. `v2.0.0rc1`) and that the CHANGELOG entries are complete and correctly classified.
+Confirm the proposed tag (e.g. `v2.0.0rc1`). Make sure the `Unreleased` section
+of `CHANGELOG.md` reflects the candidate before applying the bump.
 
 **Step 2, apply:**
 
@@ -194,7 +199,8 @@ Confirm the proposed tag (e.g. `v2.0.0rc1`) and that the CHANGELOG entries are c
 just bump-rc
 ```
 
-This updates `version` in `pyproject.toml`, appends the `vX.Y.ZrcN` section to `CHANGELOG.md`, creates the `bump:` commit, and creates the `vX.Y.ZrcN` tag locally.
+This updates `version` in `pyproject.toml` and creates the `bump:` commit and
+local `vX.Y.ZrcN` tag.
 
 **Step 3, review and push only the RC bump commit:**
 
@@ -230,14 +236,17 @@ reviewed tag works with either tag type and avoids publishing unrelated tags.
 
 ### 6b. Stable bump
 
-When all RCs are approved, cut the final stable version with the plain `bump` recipes. Because `changelog_merge_prerelease = true`, the intermediate `rcN` sections are merged into a single complete `vX.Y.Z` CHANGELOG section, so end users see the full release notes in one place.
+When all RCs are approved, finalize the changelog in a commit on the release
+branch. Replace `Unreleased` with the stable version and release date, then
+cut the final version with the plain `bump` recipes.
 
 ```bash
 just bump-preview   # append --increment MAJOR if needed
 just bump
 ```
 
-This updates `pyproject.toml`, regenerates `CHANGELOG.md` (with prereleases merged), and creates the `bump:` commit plus the `vX.Y.Z` tag.
+This updates `pyproject.toml` and creates the `bump:` commit and local
+`vX.Y.Z` tag.
 
 **Review the bump commit:**
 
@@ -245,10 +254,9 @@ This updates `pyproject.toml`, regenerates `CHANGELOG.md` (with prereleases merg
 git show HEAD
 ```
 
-Check that `pyproject.toml` shows the correct version and that `CHANGELOG.md`
-reads cleanly. Manually amend duplicate entries if present, then push the
-branch. Push the stable tag only after the release PR is merged, as described
-in step 9:
+Check that `pyproject.toml` and `CHANGELOG.md` show the same release version
+before pushing the branch. Push the stable tag only after the release PR is
+merged, as described in step 9:
 
 ```bash
 git push origin release/vX.Y.Z

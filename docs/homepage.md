@@ -26,7 +26,9 @@ probabilities = model.predict_proba(X_test)
 pip install deeptab
 ```
 
-DeepTab requires Python 3.11-3.13 and installs PyTorch automatically. See [Installation](getting_started/installation) for GPU setup and the optional Mamba CUDA kernels.
+DeepTab requires Python 3.11-3.13 and installs PyTorch and PreTab automatically.
+See [Installation](getting_started/installation) for dependency compatibility,
+GPU setup, and the optional Mamba CUDA kernels.
 
 Logging, experiment tracking, and native TabR retrieval are optional. The
 `all` extra includes observability backends only; use `deeptab[tabr]` for
@@ -34,14 +36,21 @@ TabR, or `deeptab[all,tabr]` for both, on Linux or Windows. Native TabR is
 unsupported on Apple Silicon because Torch and FAISS load conflicting
 OpenMP runtimes. See the [Support Matrix](developer_guide/support_matrix).
 
-For version-specific changes, see the
+## What's new in 2.1.1
+
+You can use PreTab 1.1 with the same DeepTab preprocessing configuration or
+stay on PreTab 1.0. This patch fixes a column-matching error when you train on
+a NumPy array and later pass a pandas DataFrame. It also improves model
+save and load behavior, scoring, and experiment tracking.
+
+For the full list of changes, see the
 [Changelog](https://github.com/OpenTabular/DeepTab/blob/main/CHANGELOG.md) and
 [GitHub Releases](https://github.com/OpenTabular/DeepTab/releases).
 
 ```{important}
 See the [Migration Guide](getting_started/migration) for configuration changes and
-historical artifact limitations. Tested 2.0 PLE artifacts require their original
-dependency environment; upgrading does not convert them.
+which saved models need retraining. Tested 2.0 PLE artifacts require their
+original dependency environment; upgrading does not convert them.
 ```
 
 ## v2.0 Background and Migration
