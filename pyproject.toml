@@ -70,7 +70,7 @@ myst-parser = { version = ">=4.0", python = ">=3.12,<3.14" }
 sphinx-togglebutton = { version = "0.3.2", python = ">=3.12,<3.14" }
 sphinxawesome-theme = { version = ">=6.0", python = ">=3.12,<3.14" }
 readthedocs-sphinx-ext = { version = "2.2.5", python = ">=3.12,<3.14" }
-lxml-html-clean = { version = ">=0.4.4", python = ">=3.12,<3.14" }
+lxml-html-clean = { version = ">=0.4.7", python = ">=3.12,<3.14" }
 pydata-sphinx-theme = { version = "0.15.2", python = ">=3.12,<3.14" }
 sphinx-design = { version = "*", python = ">=3.12,<3.14" }
 sphinxcontrib-mermaid = { version = "*", python = ">=3.12,<3.14" }
