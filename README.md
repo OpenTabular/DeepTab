@@ -30,7 +30,14 @@
 
 ## What's New in v2.1
 
-v2.1 updates preprocessing to PreTab 1.0 and improves estimator, architecture, and persistence behavior.
+DeepTab 2.1.1 fixes a PreTab 1.1 compatibility issue when you train on a NumPy
+array and validate or predict with a pandas DataFrame. PreTab 1.0 remains
+supported. The patch also fixes mixed-precision predictions and recurrent or
+convolutional pooling, and improves model save and load behavior. See the
+[Changelog](https://github.com/OpenTabular/DeepTab/blob/main/CHANGELOG.md) for
+the full list.
+
+DeepTab 2.1.0 introduced the PreTab 1.0 integration and the following changes:
 
 - **Python support:** Python 3.11-3.13; Python 3.10 is no longer supported. Recreate older environments before upgrading.
 - **Dependency security:** patched Torch, setuptools, Lightning, and Accelerate requirements; native TabR dependencies now use the separate `tabr` extra on Linux and Windows.
@@ -41,7 +48,7 @@ v2.1 updates preprocessing to PreTab 1.0 and improves estimator, architecture, a
 
 See the [Numerical Width Study](https://deeptab.readthedocs.io/en/latest/model_zoo/efficiency.html#numerical-width-study) for a small CPU comparison of preprocessing widths, including the protocol, runner, and raw results.
 
-> **Upgrading?** See the [Migration Guide](https://deeptab.readthedocs.io/en/latest/getting_started/migration.html) for configuration changes and historical artifact limitations. Tested 2.0 PLE artifacts require their original dependency environment; upgrading does not convert them.
+> **Upgrading?** See the [Migration Guide](https://deeptab.readthedocs.io/en/latest/getting_started/migration.html) for configuration changes and which saved models need retraining. Tested 2.0 PLE artifacts require their original dependency environment; upgrading does not convert them.
 
 ## 🏃 Quickstart
 
@@ -156,7 +163,7 @@ pip install mamba-ssm
 
 > **Optional dependencies:** Logging, tracking, and TabR retrieval dependencies are loaded lazily. The default installation does not include `faiss-cpu` or `delu`. The `all` extra bundles observability backends only; combine extras explicitly, for example `deeptab[all,tabr]`, on a supported native platform.
 
-> **Requirements:** Python 3.11-3.13, PyTorch >=2.13,<2.15, PreTab 1.x, Lightning >=2.6.6,<3.0. See the [Support Matrix](https://deeptab.readthedocs.io/en/latest/developer_guide/support_matrix.html) for dependency and platform constraints.
+> **Requirements:** Python 3.11-3.13, PyTorch >=2.13,<2.15, PreTab >=1.0,<2.0, Lightning >=2.6.6,<3.0. See the [Support Matrix](https://deeptab.readthedocs.io/en/latest/developer_guide/support_matrix.html) for dependency and platform constraints.
 
 > **macOS:** Python 3.13 PyTorch wheels are available for Apple Silicon. Intel Macs are outside the CI matrix. Native TabR is unsupported on Apple Silicon because Torch and the PyPI FAISS build load conflicting OpenMP runtimes; use Linux or Windows for TabR.
 

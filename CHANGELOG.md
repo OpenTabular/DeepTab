@@ -5,8 +5,73 @@ All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/) and uses
 [Conventional Commits](https://www.conventionalcommits.org/).
 
-Commitizen generates initial entries with `cz bump`; release notes are reviewed
-and consolidated for each stable version before publication.
+Release notes are maintained here by hand and reviewed before each stable release.
+
+## Unreleased
+
+Target: v2.1.1.
+
+### Compatibility
+
+- DeepTab keeps Python 3.11-3.13 and `pretab>=1.0,<2.0`. PreTab 1.1 works with
+  the existing preprocessing API. Upgrading from PreTab 1.0 is optional.
+- Refitting with PreTab 1.1 can change results, because DeepTab places bins
+  with target-aware CART by default and
+  [PreTab 1.1](https://github.com/OpenTabular/PreTab/releases/tag/v1.1.0)
+  ranks CART splits differently. Fitted widths stay the same, and saved models
+  predict the same after the upgrade. Record the PreTab version with your
+  results and compare scores only within one version.
+- The `mlflow`, `tracking`, and `all` extras require MLflow >=3.9,<4.0 to work
+  with SQLAlchemy 2.1. Update any older MLflow pin before upgrading those
+  extras. Core-only installs do not gain an MLflow dependency (#625).
+- Mambular and MambAttention artifacts from 2.1.0 or earlier need retraining
+  if they used `shuffle_embeddings=True` with a CLS token or external embeddings. The old
+  shuffle permutation cannot be loaded with the corrected token count.
+  See the [Migration Guide](docs/getting_started/migration.md#saved-models-with-shuffled-embeddings)
+  before upgrading (#484).
+
+### Fixed
+
+#### Estimators, Training, and Persistence
+
+- Restore the estimator class and distribution recorded in a saved artifact,
+  even when `load()` is called on a different estimator class. LSS `save()`
+  returns the saved path, and continued training keeps fitted preprocessing
+  and compares array-valued distribution options by value (#548, #562, #564, #568).
+- Score regressors with the weights already in memory rather than reopening
+  the training checkpoint. Convert low-precision prediction tensors to
+  `float32` before NumPy conversion (#504, #540).
+- Keep sample weights aligned with training rows, share a validation split
+  across HPO trials, and search ResNet's boolean normalization setting as a
+  boolean (#492, #560, #632).
+- Avoid singleton BatchNorm tails in the default training loader. Keep
+  contrastive anchors aligned with their pairs and skip batches too small
+  to form pairs (#528, #530, #578).
+
+#### Preprocessing and Metrics
+
+- Align later DataFrames by position when training inputs have no feature
+  names, fixing a compatibility error with PreTab 1.1. Named training
+  schemas still require matching names and order (#636).
+- Make target-aware preprocessing work with Dirichlet target vectors without
+  changing the full vectors used for model training (#635).
+- Correct classification probability metrics when labels are encoded or some
+  classes are absent from evaluation data. Fix negative binomial and Tweedie
+  deviance, log-normal CRPS, and the handling of column-vector targets in
+  negative log-likelihood (#494, #506, #509, #518, #524, #526).
+
+#### Architectures and Experiment Tracking
+
+- Make recurrent and convolutional pooling work in the forward pass. Keep
+  all feature tokens when shuffling embeddings and size `learned_flatten`
+  from the full token count. Custom sequence models can use
+  `embedding_layer.n_tokens` to size a flattening head (#482, #484).
+- Honor `ObservabilityConfig` in LSS training and include paths and NumPy
+  values in lifecycle JSON. Respect `fit(enable_model_summary=False)` across
+  classifiers, regressors, and LSS models (#486, #500, #546).
+- Respect `mlflow_log_model=False` without removing the local checkpoint or
+  stopping other tracking. Pass local MLflow artifact directories as file URIs,
+  including on Windows (#544).
 
 ## v2.1.0 (2026-10-20)
 

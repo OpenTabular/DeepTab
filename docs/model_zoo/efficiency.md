@@ -250,6 +250,14 @@ process RSS depend on the environment; do not pool these measurements with
 older runs or use them as native retrieval, accelerator or security evidence.
 ```
 
+```{note}
+These measurements used PreTab 1.0.0. PreTab 1.1 ranks target-aware CART splits
+differently, so rerunning the classification cases with PreTab 1.1 can give
+different accuracy and AUROC at the same effective widths. The regression cases
+use uniform B-splines, which do not use the target, and gave identical scores
+under both PreTab versions in the DeepTab 2.1.1 checks.
+```
+
 ## Reporting Template
 
 Use this compact template in experiment notes or pull requests:

@@ -104,7 +104,7 @@ audit:
 bump-preview *args:
     poetry run cz bump --dry-run {{ args }}
 
-# apply the next stable version bump (updates version, CHANGELOG, commit, and tag)
+# apply the next stable version bump (updates version and creates a commit and tag)
 bump *args:
     poetry run cz bump {{ args }}
 
@@ -112,6 +112,6 @@ bump *args:
 bump-rc-preview *args:
     poetry run cz bump --prerelease rc --dry-run {{ args }}
 
-# apply the next release-candidate bump (rcN; updates version, CHANGELOG, commit, and tag)
+# apply the next release-candidate bump (updates version and creates an rcN commit and tag)
 bump-rc *args:
     poetry run cz bump --prerelease rc {{ args }}

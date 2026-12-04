@@ -80,6 +80,16 @@ for the authoritative, version-accurate list.
 
 ## Before you upgrade
 
+### Saved models with shuffled embeddings
+
+```{warning}
+Retrain Mambular or MambAttention models saved with DeepTab 2.1.0 or earlier
+if they used `shuffle_embeddings=True` together with a CLS token or external
+embeddings. Those artifacts store a feature permutation that is too short
+for DeepTab 2.1.1 to load. Refit with the original training data and save a
+new artifact, or keep the original environment if you need to run the old model.
+```
+
 ### Retrieval artifacts without candidate data
 
 TabR and experimental ModernNCA artifacts now retain the transformed training

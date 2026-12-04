@@ -137,7 +137,9 @@ An inherited field does not imply identical behavior in every architecture. For 
 
 ## Preprocessing Config
 
-`PreprocessingConfig` is a thin wrapper around the fields PreTab 1.0's `Preprocessor` accepts. Fields set to `None` are omitted, leaving the preprocessor's own default in effect.
+`PreprocessingConfig` forwards supported settings to PreTab's `Preprocessor`.
+The same configuration API works with PreTab 1.0 and 1.1 in DeepTab 2.1.1.
+Fields set to `None` are omitted, leaving the preprocessor's own default in effect.
 
 ```python
 from deeptab.configs import PreprocessingConfig
@@ -168,6 +170,10 @@ Valid fields:
 Embedding width is not a `PreprocessingConfig` field in the current API. It is controlled by model config fields such as `d_model` when an architecture uses `EmbeddingLayer`.
 
 `PreprocessingConfig` only forwards these fields; the transforms themselves live in PreTab. For the full catalogue of representations and what each one does mathematically, see [PreTab's documentation](https://pretab.readthedocs.io/en/latest/index.html), in particular the [representations overview](https://pretab.readthedocs.io/en/latest/representations/overview.html) and [API reference](https://pretab.readthedocs.io/en/latest/api/index.html).
+
+```{note}
+Because the transforms live in PreTab, the installed PreTab version can change fitted results. DeepTab's default preprocessing places bins with target-aware CART (`target_aware=True`, `placement_strategy="cart"`). [PreTab 1.1](https://github.com/OpenTabular/PreTab/releases/tag/v1.1.0) ranks CART splits differently from PreTab 1.0, so refitting the same data with the same seed can move some bin boundaries and change scores. In the DeepTab 2.1.1 checks, effective widths did not change, classification scores moved, and regression with uniform B-splines was identical. Saved models keep their fitted preprocessing, so an artifact trained with PreTab 1.0 predicts the same after you upgrade. Record the PreTab version with your results and compare scores only between runs that used the same version.
+```
 
 ```{note}
 Earlier DeepTab releases used a different set of field names, for example `numerical_preprocessing` instead of `numerical_method`, or `scaling_strategy` instead of `scaling`. These legacy names still work: passing one on its own resolves to the matching field above and emits a `ConfigWarning` naming the replacement, while passing both a legacy name and its canonical replacement with conflicting values raises `IncompatibleParamsError`. A few legacy names have no direct replacement (`spline_implementation` is one) and raise an actionable error immediately rather than being silently accepted.

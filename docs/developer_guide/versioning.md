@@ -85,7 +85,10 @@ The `commit-msg` pre-commit hook validates every commit message against the conv
 
 ## Bumping the version
 
-Version bumps are driven by [commitizen](https://commitizen-tools.github.io/commitizen/), wrapped in `just` recipes. Preview first with the `-preview` (dry-run) variant, then apply. Each apply recipe updates `version` in `pyproject.toml`, appends to `CHANGELOG.md`, and creates the bump commit and tag.
+Version bumps use [Commitizen](https://commitizen-tools.github.io/commitizen/)
+through `just` recipes. Preview first with the `-preview` (dry-run) variant,
+then apply. Each apply recipe updates `version` in `pyproject.toml` and
+creates the bump commit and tag. It leaves `CHANGELOG.md` unchanged.
 
 | Goal              | Preview                | Apply          |
 | ----------------- | ---------------------- | -------------- |
@@ -96,7 +99,10 @@ The next version is inferred from the conventional commits since the last tag. T
 
 ## Changelog
 
-`CHANGELOG.md` at the repository root is the authoritative changelog, updated automatically by the bump recipes. Changes are grouped under their commit types (`feat`, `fix`, `perf`, ...) with the subject line of every matching commit since the previous release.
+Maintain the root `CHANGELOG.md` by hand. Summarize user-facing changes and
+upgrade considerations under `Unreleased`, then give the section its version
+and date when preparing the stable release. See the
+[release process](release.md).
 
 ## Tags
 
