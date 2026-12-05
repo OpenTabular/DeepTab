@@ -140,3 +140,155 @@ def test_datamodule_converts_numpy_integer_random_state():
     )
     assert type(datamodule.random_state) is int
     assert datamodule.random_state == SEED
+
+
+# ---------------------------------------------------------------------------
+# One default: random_state=None, resolved like fit() resolves it
+# ---------------------------------------------------------------------------
+
+_TASKS = ["classifier", "regressor", "lss"]
+
+
+def _seed_problem(task: str):
+    import pandas as pd
+
+    rng = np.random.default_rng(3)
+    features = pd.DataFrame(
+        rng.normal(size=(N_SAMPLES, N_FEATURES)), columns=pd.Index([f"x{i}" for i in range(N_FEATURES)])
+    )
+    signal = features["x0"].to_numpy()
+    targets = (signal > 0).astype(int) if task == "classifier" else signal
+    return features, targets
+
+
+def _seed_estimator(task: str, **options: Any):
+    from deeptab.configs import MLPConfig, PreprocessingConfig
+    from deeptab.models import MLPLSS, MLPClassifier, MLPRegressor
+
+    estimator = {"classifier": MLPClassifier, "regressor": MLPRegressor, "lss": MLPLSS}[task]
+    return estimator(
+        model_config=MLPConfig(layer_sizes=[8]),
+        preprocessing_config=PreprocessingConfig(numerical_method="standardization", output_dim=7),
+        **options,
+    )
+
+
+def _validation_rows(model) -> np.ndarray:
+    return np.sort(model._data_module.X_val.index.to_numpy())
+
+
+@pytest.mark.parametrize("task", _TASKS)
+def test_build_model_random_state_defaults_to_none(task):
+    import inspect
+
+    model = _seed_estimator(task)
+    assert inspect.signature(model.build_model).parameters["random_state"].default is None
+    assert inspect.signature(model.fit).parameters["random_state"].default is None
+    assert inspect.signature(type(model).__init__).parameters["random_state"].default is None
+
+
+def test_datamodule_random_state_defaults_to_none():
+    import inspect
+
+    from deeptab.data import TabularDataModule
+
+    for method in (TabularDataModule.__init__, TabularDataModule.preprocess_data):
+        assert inspect.signature(method).parameters["random_state"].default is None
+
+
+@pytest.mark.parametrize("task", _TASKS)
+def test_build_model_uses_the_constructor_random_state(task):
+    features, targets = _seed_problem(task)
+    from_constructor = _seed_estimator(task, random_state=SEED).build_model(features, targets)
+    explicit = _seed_estimator(task).build_model(features, targets, random_state=SEED)
+    np.testing.assert_array_equal(_validation_rows(from_constructor), _validation_rows(explicit))
+    assert from_constructor._data_module.random_state == SEED
+
+
+@pytest.mark.parametrize("task", _TASKS)
+def test_build_model_argument_wins_over_the_constructor_random_state(task):
+    features, targets = _seed_problem(task)
+    overridden = _seed_estimator(task, random_state=SEED).build_model(features, targets, random_state=ALT_SEED)
+    explicit = _seed_estimator(task).build_model(features, targets, random_state=ALT_SEED)
+    np.testing.assert_array_equal(_validation_rows(overridden), _validation_rows(explicit))
+    assert overridden._data_module.random_state == ALT_SEED
+
+
+def _seed_fit_options(task: str) -> dict[str, Any]:
+    options: dict[str, Any] = {
+        "accelerator": "cpu",
+        "logger": False,
+        "enable_progress_bar": False,
+        "enable_model_summary": False,
+    }
+    if task == "lss":
+        options["family"] = "normal"
+    return options
+
+
+def _seed_trainer(tmp_path):
+    from deeptab.configs import TrainerConfig
+
+    return TrainerConfig(max_epochs=1, batch_size=32, checkpoint_path=str(tmp_path))
+
+
+@pytest.mark.parametrize("task", _TASKS)
+def test_rebuilding_fit_draws_the_same_validation_rows_as_build_model(task, tmp_path):
+    features, targets = _seed_problem(task)
+    built = _seed_estimator(task).build_model(features, targets, random_state=SEED)
+    fitted = _seed_estimator(task, random_state=SEED, trainer_config=_seed_trainer(tmp_path))
+    fitted.fit(features, targets, **_seed_fit_options(task))
+    np.testing.assert_array_equal(_validation_rows(fitted), _validation_rows(built))
+
+
+@pytest.mark.parametrize("task", _TASKS)
+def test_fit_without_rebuild_keeps_the_preprocessor_fitted_on_the_constructor_seed_partition(task, tmp_path):
+    features, targets = _seed_problem(task)
+    reference = _seed_estimator(task).build_model(features, targets, random_state=SEED)
+    model = _seed_estimator(task, random_state=SEED, trainer_config=_seed_trainer(tmp_path))
+    model.build_model(features, targets)
+    model.fit(features, targets, rebuild=False, **_seed_fit_options(task))
+    assert model._data_module.preprocessor.fingerprint_ == reference._data_module.preprocessor.fingerprint_
+
+
+@pytest.mark.parametrize("task", _TASKS)
+def test_build_model_without_any_random_state_leaves_the_split_unseeded(task, monkeypatch):
+    import deeptab.data.datamodule as datamodule
+
+    seeds: list[Any] = []
+    split = datamodule.train_test_split
+
+    def recording_split(*arrays, **options):
+        seeds.append(options["random_state"])
+        return split(*arrays, **options)
+
+    monkeypatch.setattr(datamodule, "train_test_split", recording_split)
+    features, targets = _seed_problem(task)
+    model = _seed_estimator(task).build_model(features, targets)
+    assert seeds == [None]
+    assert model._data_module.random_state is None
+
+
+@pytest.mark.parametrize(
+    ("module_seed", "split_seed", "expected"),
+    [(SEED, None, SEED), (SEED, ALT_SEED, ALT_SEED), (None, ALT_SEED, ALT_SEED), (None, None, None)],
+    ids=["module", "argument-wins", "argument-only", "unseeded"],
+)
+def test_preprocess_data_falls_back_to_the_module_random_state(module_seed, split_seed, expected, monkeypatch):
+    from pretab.preprocessor import Preprocessor
+
+    import deeptab.data.datamodule as datamodule_module
+    from deeptab.data import TabularDataModule
+
+    seeds: list[Any] = []
+    split = datamodule_module.train_test_split
+
+    def recording_split(*arrays, **options):
+        seeds.append(options["random_state"])
+        return split(*arrays, **options)
+
+    monkeypatch.setattr(datamodule_module, "train_test_split", recording_split)
+    features, targets = _seed_problem("regressor")
+    datamodule = TabularDataModule(Preprocessor(), 16, False, True, random_state=module_seed)
+    datamodule.preprocess_data(features, targets, random_state=split_seed)
+    assert seeds == [expected]

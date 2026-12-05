@@ -597,6 +597,14 @@ model.fit(X_train, y_train)
 
 Running the same script twice produces bit-identical predictions on the same hardware.
 
+`random_state` defaults to `None` everywhere: in the constructor, `fit()`,
+`build_model()` and `TabularDataModule`. A call-level `random_state` wins over
+the constructor's; when both are `None`, nothing is seeded. `build_model()`
+resolves the seed the same way for the validation split, preprocessing, and
+training-loader order, but it does not call `set_seed`, so the initial weights
+of a built model follow the current global state. Call `set_seed` first when an
+untrained, built model must be reproducible.
+
 ### `set_seed`: standalone utility
 
 ```python
