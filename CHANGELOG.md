@@ -7,9 +7,7 @@ This project adheres to [Semantic Versioning](https://semver.org/) and uses
 
 Release notes are maintained here by hand and reviewed before each stable release.
 
-## Unreleased
-
-Target: v2.1.1.
+## v2.1.1 (2026-12-05)
 
 ### Compatibility
 
@@ -66,6 +64,8 @@ Target: v2.1.1.
   all feature tokens when shuffling embeddings and size `learned_flatten`
   from the full token count. Custom sequence models can use
   `embedding_layer.n_tokens` to size a flattening head (#482, #484).
+- Add regression coverage for finite Trompt predictions and `init_rec`
+  parameters. The initialization itself already shipped in 2.1.0 (#440).
 - Honor `ObservabilityConfig` in LSS training and include paths and NumPy
   values in lifecycle JSON. Respect `fit(enable_model_summary=False)` across
   classifiers, regressors, and LSS models (#486, #500, #546).
