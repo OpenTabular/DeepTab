@@ -114,7 +114,7 @@ class SklearnBaseClassifier(ClassifierMixin, SklearnBase):
         y_val=None,
         embeddings=None,
         embeddings_val=None,
-        random_state: int = 101,
+        random_state: int | None = None,
         batch_size: int = 128,
         shuffle: bool = True,
         stratify: bool = True,
@@ -145,8 +145,13 @@ class SklearnBaseClassifier(ClassifierMixin, SklearnBase):
             The validation input samples. If provided, `X` and `y` are not split and this data is used for validation.
         y_val : array-like, shape (n_samples,) or (n_samples, n_targets), optional
             The validation target values. Required if `X_val` is provided.
-        random_state : int, default=101
-            Controls the shuffling applied to the data before applying the split.
+        random_state : int or None, default=None
+            Seed for the automatic validation split, the preprocessor and the
+            training data loader. ``None`` uses the ``random_state`` fixed at
+            construction time; when both are ``None``, they are unseeded. Unlike
+            ``fit()``, this method does not reseed the global random number
+            generators, so weight initialization follows their current state
+            (use ``deeptab.set_seed`` to control it).
         batch_size : int, default=128
             Number of samples per gradient update.
         shuffle : bool, default=True

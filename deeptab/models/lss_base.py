@@ -99,7 +99,7 @@ class SklearnBaseLSS(SklearnBase):
         val_size: float = 0.2,
         X_val=None,
         y_val=None,
-        random_state: int | None = 101,
+        random_state: int | None = None,
         batch_size: int = 128,
         shuffle: bool = True,
         lr: float | None = None,
@@ -129,8 +129,13 @@ class SklearnBaseLSS(SklearnBase):
             The validation input samples. If provided, `X` and `y` are not split and this data is used for validation.
         y_val : array-like, shape (n_samples,) or (n_samples, n_targets), optional
             The validation target values. Required if `X_val` is provided.
-        random_state : int or None, default=101
-            Controls the shuffling applied to the data before applying the split.
+        random_state : int or None, default=None
+            Seed for the automatic validation split, the preprocessor and the
+            training data loader. ``None`` uses the ``random_state`` fixed at
+            construction time; when both are ``None``, they are unseeded. Unlike
+            ``fit()``, this method does not reseed the global random number
+            generators, so weight initialization follows their current state
+            (use ``deeptab.set_seed`` to control it).
         batch_size : int, default=128
             Number of samples per gradient update.
         shuffle : bool, default=True
@@ -172,6 +177,10 @@ class SklearnBaseLSS(SklearnBase):
         self._mark_unfitted()
         if dataloader_kwargs is None:
             dataloader_kwargs = {}
+        # Resolve the seed as fit() does: an explicit argument wins over the
+        # random_state fixed at construction time; both unset stays unseeded.
+        if random_state is None:
+            random_state = self.random_state
         self._configure_distribution(y, family, distributional_kwargs)
 
         # When trainer_config is active, resolve lr / scheduler params from it

@@ -127,11 +127,11 @@ class TabularDataModule(pl.LightningDataModule):
     val_size : float, default=0.2
         Default validation fraction for automatic splits. An explicit
         :meth:`preprocess_data` argument overrides it.
-    random_state : int, numpy.integer or None, default=101
-        Seed for training-loader ordering and weighted sampling. The split
-        seed is supplied separately to :meth:`preprocess_data`. ``None`` uses
-        the generators' unseeded behavior. NumPy integers are accepted; other
-        types raise ``TypeError``.
+    random_state : int, numpy.integer or None, default=None
+        Seed for training-loader ordering and weighted sampling, and the
+        default seed of the automatic split in :meth:`preprocess_data`.
+        ``None`` uses the generators' unseeded behavior. NumPy integers are
+        accepted; other types raise ``TypeError``.
     stratify : bool, default=True
         Preserve class proportions in automatic validation splits. Ignored
         for regression and when explicit validation data are supplied.
@@ -166,7 +166,7 @@ class TabularDataModule(pl.LightningDataModule):
         X_val=None,
         y_val=None,
         val_size=0.2,
-        random_state: int | np.integer | None = 101,
+        random_state: int | np.integer | None = None,
         stratify=True,
         sampler=None,
         vector_targets=False,
@@ -230,7 +230,7 @@ class TabularDataModule(pl.LightningDataModule):
         embeddings_train=None,
         embeddings_val=None,
         val_size=None,
-        random_state: int | None = 101,
+        random_state: int | np.integer | None = None,
         *,
         fit_preprocessing: bool = True,
     ):
@@ -259,9 +259,11 @@ class TabularDataModule(pl.LightningDataModule):
         val_size : float or None, default=None
             Fraction of training rows reserved for automatic validation.
             ``None`` uses the constructor's ``val_size``.
-        random_state : int or None, default=101
+        random_state : int, numpy.integer or None, default=None
             Seed for the automatic split and matching sampling-weight split.
-            This argument does not change the module's loader seed.
+            ``None`` uses the constructor's ``random_state``; when that is
+            ``None`` too, the split is unseeded. This argument does not change
+            the module's loader seed.
         fit_preprocessing : bool, default=True
             Fit preprocessing on the training partition. Set to false to retain
             an already fitted representation while preparing new data.
@@ -278,6 +280,7 @@ class TabularDataModule(pl.LightningDataModule):
         if X_val is None:
             X_val, y_val = self._initial_X_val, self._initial_y_val
         val_size = self.val_size if val_size is None else val_size
+        random_state = self.random_state if random_state is None else random_state
         if not self.regression:
             self.num_classes = len(np.unique(y_train))
 
