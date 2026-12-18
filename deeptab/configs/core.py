@@ -110,8 +110,12 @@ class BaseModelConfig(BaseEstimator):
         Whether to use embedding layers for numerical/categorical features.
     embedding_activation : Callable, default=nn.Identity()
         Activation function applied to embeddings.
-    embedding_type : str, default="linear"
-        Type of embedding (``"linear"``, ``"plr"``, etc.).
+    embedding_type : {"linear", "ndt", "plr"}, default="linear"
+        Type of numerical feature embedding. ``"plr"`` (periodic embeddings)
+        embeds each numerical feature from a single value, so it needs a
+        numerical preprocessing that keeps one column per feature, such as
+        ``"standardization"``, ``"quantile"`` or ``"none"``; multi-column
+        representations like PLE or splines raise a ``ValueError``.
     embedding_bias : bool, default=False
         Whether to add a bias term to embedding layers.
     layer_norm_after_embedding : bool, default=False

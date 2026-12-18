@@ -628,6 +628,35 @@ class PeriodicLinearEncodingLayer(nn.Module):
         return z
 
 
+def _check_plr_feature_widths(num_feature_info) -> None:
+    """Reject numerical features that PLR embeddings cannot take.
+
+    PLR embeds every numerical feature from a single scalar. Numerical
+    representations that expand a feature into several columns, such as
+    splines, Fourier features or PLE, leave more than one value per feature.
+
+    Parameters
+    ----------
+    num_feature_info : dict
+        Numerical feature metadata, with each feature's ``"dimension"``.
+
+    Raises
+    ------
+    ValueError
+        If any numerical feature has more than one column.
+    """
+    wide = {name: info["dimension"] for name, info in num_feature_info.items() if info["dimension"] != 1}
+    if wide:
+        shown = ", ".join(f"{name!r} ({width} columns)" for name, width in list(wide.items())[:5])
+        more = f" and {len(wide) - 5} more" if len(wide) > 5 else ""
+        raise ValueError(
+            "embedding_type='plr' embeds each numerical feature from one value, but the numerical "
+            f"preprocessing produced several columns for {shown}{more}. Use a numerical_method that keeps "
+            "one column per feature, such as 'standardization', 'minmax', 'quantile' or 'none', or choose "
+            "embedding_type='linear'."
+        )
+
+
 class EmbeddingLayer(nn.Module):
     def __init__(self, num_feature_info, cat_feature_info, emb_feature_info, config):
         """Embedding layer that handles numerical and categorical embeddings.
@@ -644,6 +673,12 @@ class EmbeddingLayer(nn.Module):
             dimensions.
         config : Config
             Configuration object containing all required settings.
+
+        Raises
+        ------
+        ValueError
+            If ``embedding_type`` is unknown, or is ``"plr"`` while a numerical
+            feature has more than one column (``dimension`` other than 1).
 
         Attributes
         ----------
@@ -685,6 +720,7 @@ class EmbeddingLayer(nn.Module):
                 ]
             )
         elif self.embedding_type == "plr":
+            _check_plr_feature_widths(num_feature_info)
             self.num_embeddings = PeriodicEmbeddings(
                 n_features=len(num_feature_info),
                 d_embedding=self.d_model,

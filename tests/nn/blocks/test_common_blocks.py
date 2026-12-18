@@ -441,6 +441,27 @@ class TestEmbeddingLayer:
         with pytest.raises(ValueError):
             layer([torch.randn(B, 1)], [], [])
 
+    @pytest.mark.parametrize("preprocessing", ["imputer -> bspline", "imputer -> fourier", "imputer -> minmax -> ple"])
+    def test_plr_rejects_multi_column_numerical_features_at_construction(self, preprocessing):
+        """PLR embeds one value per feature; wider representations fail with an actionable error."""
+        num_info = {
+            "f0": {"dimension": 1, "preprocessing": "imputer -> noop"},
+            "f1": {"dimension": 4, "preprocessing": preprocessing},
+        }
+        with pytest.raises(ValueError, match=r"embedding_type='plr'.*'f1' \(4 columns\)"):
+            EmbeddingLayer(num_info, {}, {}, _emb_cfg(embedding_type="plr"))
+
+    def test_plr_width_error_lists_at_most_five_features(self):
+        num_info = {f"f{i}": {"dimension": 3, "preprocessing": "imputer -> bspline"} for i in range(7)}
+        with pytest.raises(ValueError, match=r"'f4' \(3 columns\) and 2 more"):
+            EmbeddingLayer(num_info, {}, {}, _emb_cfg(embedding_type="plr"))
+
+    @pytest.mark.parametrize("embedding_type", ["linear", "ndt"])
+    def test_other_embedding_types_accept_multi_column_numerical_features(self, embedding_type):
+        num_info = {"f0": {"dimension": 4, "preprocessing": "imputer -> bspline"}}
+        layer = EmbeddingLayer(num_info, {}, {}, _emb_cfg(embedding_type=embedding_type))
+        assert layer([torch.randn(B, 4)], [], []).shape[:2] == (B, 1)
+
 
 class TestEmbeddingLayerCatEncoding:
     """cat_encoding was declared on the config but never consumed by EmbeddingLayer."""

@@ -186,6 +186,38 @@ class TestEdgeCaseInputs:
         np.testing.assert_array_equal(loaded.predict(X.iloc[:5]), expected)
 
 
+@pytest.mark.parametrize(
+    "numerical_options",
+    [
+        {"numerical_method": "fourier"},
+        {"numerical_method": "bspline", "target_aware": False, "placement_strategy": "uniform"},
+    ],
+    ids=["fourier", "bspline"],
+)
+def test_plr_embeddings_reject_multi_column_numerical_preprocessing(numerical_options):
+    """PLR with a multi-column representation fails at build time with a named error, not a shape crash."""
+    from deeptab.configs import FTTransformerConfig, PreprocessingConfig, TrainerConfig
+    from deeptab.models import FTTransformerRegressor
+
+    rng = np.random.default_rng(0)
+    features = pd.DataFrame(rng.normal(size=(60, 3)), columns=pd.Index(["a", "b", "c"]))
+    model = FTTransformerRegressor(
+        model_config=FTTransformerConfig(d_model=16, n_layers=1, n_heads=2, embedding_type="plr"),
+        preprocessing_config=PreprocessingConfig(output_dim=4, **numerical_options),
+        trainer_config=TrainerConfig(max_epochs=1, batch_size=32),
+        random_state=0,
+    )
+    with pytest.raises(ValueError, match=r"embedding_type='plr'.*several columns for 'a'"):
+        model.fit(
+            features,
+            features["a"].to_numpy(),
+            accelerator="cpu",
+            logger=False,
+            enable_progress_bar=False,
+            enable_model_summary=False,
+        )
+
+
 class TestIntegerColumnLabels:
     """Integer column labels that are not 0..n-1 used to be read by position for
     selection but by label for type detection, crashing or encoding the wrong column."""
