@@ -897,3 +897,71 @@ def test_preprocessing_target_handles_constant_target_rows():
 
     reduced = _preprocessing_target(np.tile([0.2, 0.3, 0.5], (8, 1)))
     np.testing.assert_allclose(reduced, np.zeros(8), atol=1e-12)
+
+
+def _feature_preprocessing_frame():
+    rng = np.random.default_rng(0)
+    frame = pd.DataFrame(
+        {
+            "amount": rng.normal(size=60),
+            "city": rng.choice(["x", "y", "z"], size=60),
+            "tier": rng.choice([10, 20, 30], size=60),
+        }
+    )
+    return frame, frame["amount"].to_numpy()
+
+
+@pytest.mark.parametrize("column", ["city", "tier"])
+def test_feature_preprocessing_none_on_a_categorical_column_is_rejected(column):
+    """'none' leaves a categorical column unencoded, so the data module rejects it by name."""
+    from deeptab.configs import PreprocessingConfig
+    from deeptab.core.exceptions import InvalidParamError
+    from deeptab.core.preprocessing import build_preprocessor
+
+    X, y = _feature_preprocessing_frame()
+    # With three distinct values, cat_cutoff=0.1 makes the integer column categorical.
+    config = PreprocessingConfig(feature_preprocessing={column: "none"}, output_dim=4, cat_cutoff=0.1)
+    dm = TabularDataModule(
+        preprocessor=build_preprocessor(config, task="regression"),
+        batch_size=16,
+        shuffle=False,
+        regression=True,
+        random_state=0,
+    )
+    with pytest.raises(InvalidParamError, match=rf"feature_preprocessing = \{{'{column}': 'none'\}}"):
+        dm.preprocess_data(X, y, random_state=0)
+
+
+@pytest.mark.parametrize(
+    "overrides, raw_column",
+    [
+        ({"amount": "none"}, "amount"),
+        ({"tier": "none", "treat_all_integers_as_numerical": True}, "tier"),
+    ],
+)
+def test_feature_preprocessing_none_passes_numerical_columns_through(overrides, raw_column):
+    """'none' stays valid for numerical columns, including integers kept numerical."""
+    from deeptab.configs import PreprocessingConfig
+    from deeptab.core.preprocessing import build_preprocessor
+
+    X, y = _feature_preprocessing_frame()
+    treat_integers = overrides.pop("treat_all_integers_as_numerical", None)
+    config = PreprocessingConfig(
+        feature_preprocessing=overrides, output_dim=4, cat_cutoff=0.1, treat_all_integers_as_numerical=treat_integers
+    )
+    dm = TabularDataModule(
+        preprocessor=build_preprocessor(config, task="regression"),
+        batch_size=16,
+        shuffle=False,
+        regression=True,
+        random_state=0,
+    )
+    dm.preprocess_data(X, y, random_state=0)
+    dm.setup("fit")
+
+    num_feature_info, X_train = dm.num_feature_info, dm.X_train
+    assert num_feature_info is not None
+    assert X_train is not None
+    assert num_feature_info[raw_column]["dimension"] == 1
+    raw_values = dm.preprocessor.transform(X_train)[f"num_{raw_column}"]
+    np.testing.assert_allclose(np.asarray(raw_values, dtype=float).ravel(), X_train[raw_column].to_numpy())

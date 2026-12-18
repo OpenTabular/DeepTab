@@ -254,7 +254,7 @@ model = MambularClassifier(preprocessing_config=prep)
 ```
 
 ```{warning}
-Don't confuse the string `"none"` above with Python `None`, which means "use the default" for both `numerical_method` and `categorical_method`. `numerical_method="none"` is safe: it skips scaling/binning and keeps the column numeric. `categorical_method="none"` (and the legacy `categorical_preprocessing="none"`) is rejected with `InvalidParamError`, because it returns raw, unencoded string values that DeepTab's tensor pipeline cannot consume. Use `"int"`, `"one-hot"`, or `"pretrained"` for categorical features instead.
+Don't confuse the string `"none"` above with Python `None`, which means "use the default" for both `numerical_method` and `categorical_method`. `numerical_method="none"` is safe: it skips scaling/binning and keeps the column numeric. `categorical_method="none"` (and the legacy `categorical_preprocessing="none"`) is rejected with `InvalidParamError`, because it returns raw, unencoded string values that DeepTab's tensor pipeline cannot consume. The same applies per column: `feature_preprocessing={"city": "none"}` is rejected with `InvalidParamError` at fit time when `city` is detected as categorical. Use `"int"`, `"one-hot"`, or `"pretrained"` for categorical features instead. To pass an integer column through unchanged, have it detected as numerical with `treat_all_integers_as_numerical=True`.
 ```
 
 ```{note}

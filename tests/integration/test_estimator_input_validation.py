@@ -225,3 +225,36 @@ class TestIntegerColumnLabels:
             info["categories"] for info in string_categorical.values()
         ]
         np.testing.assert_allclose(predictions, expected, rtol=1e-5)
+
+
+@pytest.mark.parametrize("estimator_name", ["MLPRegressor", "FTTransformerRegressor"])
+@pytest.mark.parametrize("column", ["city", "tier"])
+def test_fit_rejects_feature_preprocessing_none_on_categorical_columns(estimator_name, column):
+    """A per-column 'none' on a categorical column fails with a named config error, not a tensor crash."""
+    import deeptab.models as models
+    from deeptab.configs import PreprocessingConfig, TrainerConfig
+    from deeptab.core.exceptions import InvalidParamError
+
+    rng = np.random.default_rng(0)
+    features = pd.DataFrame(
+        {
+            "amount": rng.normal(size=80),
+            "city": rng.choice(["x", "y", "z"], size=80),
+            "tier": rng.choice([10, 20, 30], size=80),
+        }
+    )
+    model = getattr(models, estimator_name)(
+        # cat_cutoff=0.1 makes the three-valued integer column categorical.
+        preprocessing_config=PreprocessingConfig(feature_preprocessing={column: "none"}, output_dim=4, cat_cutoff=0.1),
+        trainer_config=TrainerConfig(max_epochs=1, batch_size=32),
+        random_state=0,
+    )
+    with pytest.raises(InvalidParamError, match="only valid for numerical columns"):
+        model.fit(
+            features,
+            features["amount"].to_numpy(),
+            accelerator="cpu",
+            logger=False,
+            enable_progress_bar=False,
+            enable_model_summary=False,
+        )

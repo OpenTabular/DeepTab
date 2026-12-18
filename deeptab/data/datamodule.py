@@ -9,7 +9,7 @@ import torch
 from sklearn.model_selection import train_test_split
 from torch.utils.data import DataLoader, WeightedRandomSampler
 
-from deeptab.core.exceptions import column_count_error, multi_output_regression_error
+from deeptab.core.exceptions import column_count_error, invalid_param_error, multi_output_regression_error
 from deeptab.core.preprocessing import fit_preprocessor
 from deeptab.data.dataset import TabularDataset
 from deeptab.data.schema import FeatureSchema
@@ -78,6 +78,45 @@ def _preprocessing_target(y):
     centered = targets.astype(np.float64) - targets.mean(axis=0, dtype=np.float64)
     _, _, axes = np.linalg.svd(centered, full_matrices=False)
     return centered @ axes[0]
+
+
+def _reject_unencoded_categorical_features(cat_feature_info) -> None:
+    """Reject categorical features that the fitted preprocessor left unencoded.
+
+    ``"none"`` is a valid ``feature_preprocessing`` method for a numerical column,
+    where it passes the values through unchanged. Mapped to a categorical column,
+    it leaves the raw category values instead of the integer indices or encoded
+    vectors the tensor pipeline and embedding layers expect: string categories
+    cannot be converted to tensors, and integer categories have no known
+    cardinality to size an embedding table. ``categorical_method="none"`` is
+    already rejected by ``PreprocessingConfig``; this catches the per-column form,
+    whose column types are only known after the preprocessor has been fitted.
+
+    Parameters
+    ----------
+    cat_feature_info : dict or None
+        Categorical feature metadata from the fitted preprocessor.
+
+    Raises
+    ------
+    InvalidParamError
+        If any categorical feature is passed through without an encoding.
+    """
+    unencoded = [
+        str(name)
+        for name, info in (cat_feature_info or {}).items()
+        if info.get("categories") is None and str(info.get("preprocessing", "")).split("->")[-1].strip() == "none"
+    ]
+    if unencoded:
+        raise invalid_param_error(
+            "PreprocessingConfig",
+            "feature_preprocessing",
+            dict.fromkeys(unencoded, "none"),
+            "'none' is only valid for numerical columns. It leaves categorical columns as raw, unencoded "
+            "values, which the tensor pipeline cannot use. Encode these columns instead, or, for an integer "
+            "column that should stay numerical, set treat_all_integers_as_numerical=True",
+            ["int", "one-hot", "pretrained"],
+        )
 
 
 def _positional_columns(X, *, positional_width: int | None = None):
@@ -266,6 +305,13 @@ class TabularDataModule(pl.LightningDataModule):
             Fit preprocessing on the training partition. Set to false to retain
             an already fitted representation while preparing new data.
 
+        Raises
+        ------
+        InvalidParamError
+            If the fitted preprocessor leaves a categorical column unencoded,
+            as ``feature_preprocessing={column: "none"}`` does for a column
+            detected as categorical.
+
         Notes
         -----
         The preprocessor is fitted only on the resulting training partition.
@@ -355,6 +401,7 @@ class TabularDataModule(pl.LightningDataModule):
             self.cat_feature_info,
             self.embedding_feature_info,
         ) = self.preprocessor.get_feature_info(verbose=False)
+        _reject_unencoded_categorical_features(self.cat_feature_info)
 
     def _resolve_train_sample_weights(self, train_positions, n_rows):
         """Align explicit sampling weights with the training partition.
