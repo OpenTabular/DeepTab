@@ -172,7 +172,8 @@ before refitting an older artifact.
 
 Input-validation failures preserve an existing fitted model. This includes
 missing or non-finite targets, mismatched row counts, unpaired or incompatible
-validation data, and classifier validation labels absent from the training set.
+validation data, classifier validation labels absent from the training set, and
+a `random_state` that is not an integer in `[0, 2**32 - 1]`.
 Classifier loss/sampling and LSS distribution-configuration errors also reject
 the call before replacing fitted state.
 

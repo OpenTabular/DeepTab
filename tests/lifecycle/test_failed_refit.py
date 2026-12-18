@@ -1,5 +1,7 @@
 """Failed refits must preserve valid state or prevent subsequent prediction."""
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -243,6 +245,27 @@ def test_invalid_classifier_options_preserve_state(tmp_path, invalid):
             features, labels + 10, X_val=validation_features, y_val=validation_labels + 10, **options, **_fit_options()
         )
     _assert_preserved(model, validation_features, snapshot)
+
+
+@pytest.mark.parametrize("estimator_cls", [MLPClassifier, MLPRegressor, MLPLSS])
+def test_invalid_random_state_preserves_fitted_estimator(tmp_path, estimator_cls):
+    """An unusable seed is rejected before fit() replaces any fitted state, in either rebuild mode."""
+    features, labels, validation_features, validation_labels = _data()
+    options = _fit_options()
+    if estimator_cls is not MLPClassifier:
+        labels, validation_labels = features[:, 0].copy(), validation_features[:, 0].copy()
+    if estimator_cls is MLPLSS:
+        options["family"] = "normal"
+    model = _model(estimator_cls, tmp_path)
+    model.fit(features, labels, X_val=validation_features, y_val=validation_labels, **options)
+    snapshot = _snapshot(model, validation_features)
+
+    invalid_seeds: tuple[Any, ...] = (-1, 2**32, 1.5, np.random.RandomState(0))
+    for seed in invalid_seeds:
+        for rebuild in (True, False):
+            with pytest.raises(ValueError, match="random_state must be a non-negative integer"):
+                model.fit(features, labels, random_state=seed, rebuild=rebuild, **options)
+            _assert_preserved(model, validation_features, snapshot)
 
 
 @pytest.mark.parametrize("invalid", ["unknown_family", "unknown_option", "invalid_dirichlet"])
