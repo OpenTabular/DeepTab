@@ -61,7 +61,7 @@ Every output path is derived from `root_dir`, producing a single organised tree 
 ```text
 deeptab_runs/
   runs/churn_baseline/20260611_174830_8f3a2c1d/
-    config.yaml       # estimator hyperparameters
+    config.yaml       # estimator hyperparameters and the seed of this run
     lifecycle.jsonl   # structured event log (when log_to_file=True)
     summary.json      # final metrics
     checkpoints/best_model.ckpt
@@ -134,7 +134,7 @@ This same `verbosity` also governs PreTab's own preprocessing output. DeepTab fo
 
 ## Lifecycle events
 
-Events are dot-namespaced and carry structured metadata, which makes them easy to filter, parse, and compare across runs. For example, `fit.started` records sample counts, `model.created` records the parameter count, and `train.completed` records the best validation loss.
+Events are dot-namespaced and carry structured metadata, which makes them easy to filter, parse, and compare across runs. For example, `fit.started` records sample counts and the run's seed, `model.created` records the parameter count, and `train.completed` records the best validation loss. The seed in `fit.started`, in `config.yaml` and in the MLflow tag `deeptab.random_state` is the one the fit used: the `random_state` passed to `fit()`, or else the estimator's.
 
 ```{tip}
 For experiment sweeps, set `log_to_file=True` and read each run's `lifecycle.jsonl`. Because every record is a JSON object tagged with the same `run_id`, you can load many runs into a DataFrame and compare them programmatically.

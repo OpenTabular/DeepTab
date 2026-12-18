@@ -508,7 +508,7 @@ class SklearnBaseLSS(SklearnBase):
 
         self._configure_distribution(y, family, distributional_kwargs, allow_change=rebuild)
         self.is_fitted_ = False
-        _run_dir_name = self._start_fit_run(X)
+        _run_dir_name = self._start_fit_run(X, random_state=random_state)
 
         if rebuild:
             self.build_model(
