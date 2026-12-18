@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import fields
 from sys import float_info
 from typing import TYPE_CHECKING, Any, cast
 
@@ -35,6 +36,10 @@ class _HyperparameterMixin:
     # ---------------------------------------------------------------------------
     if TYPE_CHECKING:
         config: Any
+        model_config: Any
+        preprocessing_config: Any
+        trainer_config: Any
+        _config_kwargs: dict[str, Any]
         _trainer: Any
         _task_model: TaskModel | None
         _data_module: TabularDataModule | None
@@ -101,7 +106,9 @@ class _HyperparameterMixin:
         -------
         best_hparams : list
             Best successful trial's hyperparameters. The estimator is rebuilt
-            and fitted with these settings before this method returns.
+            and fitted with these settings before this method returns, and
+            ``get_params()`` and ``clone()`` report them, together with the
+            values ``fixed_params`` set.
 
         Raises
         ------
@@ -110,6 +117,7 @@ class _HyperparameterMixin:
         RuntimeError
             If no trial completes with a finite validation loss.
         """
+        initial_config = _config_values(self.config)
         param_names, param_space = get_search_space(
             self.config,
             fixed_params=fixed_params,
@@ -227,7 +235,56 @@ class _HyperparameterMixin:
             raise RuntimeError("No hyperparameter trial completed successfully")
 
         _apply_hyperparams(best_hparams)
+        self._expose_tuned_config(initial_config)
         self.fit(X, y, max_epochs=max_epochs, rebuild=True, **base_fit_kwargs)
 
         print("Best hyperparameters found:", best_hparams)
         return best_hparams
+
+    def _expose_tuned_config(self, initial_config: dict[str, Any]) -> None:
+        """Report the configuration the search wrote onto ``config`` as estimator parameters.
+
+        The search writes its fixed and winning values onto ``self.config``,
+        which ``fit()`` builds from, while ``get_params()`` and ``clone()``
+        read ``model_config`` or, for an estimator constructed without
+        configs, its flat parameter overrides. Both are updated here, as
+        ``set_params`` would update them.
+
+        Parameters
+        ----------
+        initial_config : dict
+            Field values of ``self.config`` before the search changed them.
+        """
+        uses_configs = any(
+            config is not None for config in (self.model_config, self.preprocessing_config, self.trainer_config)
+        )
+        if uses_configs:
+            if self.model_config is None:
+                # As with set_params(model_config__...): expose the default
+                # config fit() builds from as model_config.
+                self.model_config = self.config
+            if hasattr(self.model_config, "get_params"):
+                self._config_kwargs = self.model_config.get_params(deep=False)
+            return
+        self._config_kwargs.update(
+            {
+                name: value
+                for name, value in _config_values(self.config).items()
+                if name not in initial_config or not _same_value(value, initial_config[name])
+            }
+        )
+
+
+def _config_values(config: Any) -> dict[str, Any]:
+    """Return a dataclass config's field values without copying them."""
+    return {field.name: getattr(config, field.name) for field in fields(config)}
+
+
+def _same_value(value: Any, initial: Any) -> bool:
+    """Return whether a config field still holds its value from before the search."""
+    if value is initial:
+        return True
+    try:
+        return bool(value == initial)
+    except Exception:
+        return False

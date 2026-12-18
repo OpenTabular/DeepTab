@@ -21,6 +21,8 @@ class _SearchConfig:
 class _SearchEstimator(_HyperparameterMixin):
     def __init__(self, losses, *, baseline=-2.0, random_state=17, build_failures=()):
         self.config = _SearchConfig()
+        self.model_config = self.preprocessing_config = self.trainer_config = None
+        self._config_kwargs: dict[str, Any] = {}
         self.random_state = random_state
         self.losses = losses
         self.baseline = baseline
