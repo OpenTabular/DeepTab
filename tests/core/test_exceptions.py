@@ -455,7 +455,7 @@ class TestPreprocessingConfigValidation:
         for kwargs in (
             {"numerical_preprocessing": "ple", "numerical_method": "bspline"},
             {"categorical_preprocessing": "int", "categorical_method": "one-hot"},
-            {"scaling_strategy": "minmax", "scaling": "robust"},
+            {"scaling_strategy": "minmax", "scaling": "standardization"},
         ):
             with pytest.raises(IncompatibleParamsError, match="disagree"):
                 PreprocessingConfig(**cast(dict[str, Any], kwargs))
@@ -516,11 +516,14 @@ class TestPreprocessingConfigValidation:
 
         with pytest.raises(InvalidParamError, match="scaling_strategy"):
             PreprocessingConfig(scaling_strategy="normalize")
+        # PreTab has no robust scaler; "robust" is a numerical_method only.
+        with pytest.raises(InvalidParamError, match="scaling_strategy"):
+            PreprocessingConfig(scaling_strategy="robust")
 
     def test_valid_scaling_strategy_values(self):
         from deeptab.configs import PreprocessingConfig
 
-        for val in ("minmax", "standardization", "robust", None):
+        for val in ("minmax", "standardization", "none", None):
             cfg = PreprocessingConfig(scaling_strategy=val)
             assert cfg.scaling_strategy == val
 

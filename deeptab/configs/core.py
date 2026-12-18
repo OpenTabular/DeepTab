@@ -65,7 +65,24 @@ _NUMERICAL_METHODS_NEVER_TARGET_AWARE: frozenset[str] = frozenset(
         "yeo-johnson",
     }
 )
-_VALID_SCALING_STRATEGY: frozenset[str | None] = frozenset({"minmax", "standardization", "robust", None})
+# Scalers PreTab can insert before the numerical method through ``scaling``
+# (StandardScaler or MinMaxScaler), plus "none" to leave the step out. Other
+# numerical methods such as "robust" or "quantile" are not scalers here and
+# are rejected by PreTab at fit time. PreTab matches these names ignoring case
+# and "-"/"_"/space separators, and also accepts the synonyms below (the
+# scaler entries of pretab.compose.registry.NUMERICAL_ALIASES).
+_VALID_SCALING: frozenset[str] = frozenset({"standardization", "minmax", "none"})
+_SCALING_ALIASES: dict[str, str] = {
+    "standard": "standardization",
+    "standardize": "standardization",
+    "standardscaler": "standardization",
+    "std": "standardization",
+    "zscore": "standardization",
+    "minmaxscaler": "minmax",
+    "passthrough": "none",
+    "identity": "none",
+    "raw": "none",
+}
 _VALID_BINNING_STRATEGY: frozenset[str | None] = frozenset({"uniform", "quantile", "kmeans", None})
 _VALID_CATEGORICAL_METHOD: frozenset[str | None] = frozenset({"int", "one-hot", "pretrained", "none", None})
 # placement_strategy validity is gated by target_aware, not by numerical_method:
@@ -224,6 +241,28 @@ class BaseModelConfig(BaseEstimator):
                 raise invalid_param_error(cls_name, int_field, val, "must be >= 1")
 
 
+def _canonical_scaling(value: Any) -> str | None:
+    """Return the scaler name PreTab resolves *value* to.
+
+    Parameters
+    ----------
+    value : Any
+        A ``scaling`` value, or a ``numerical_method`` value to test for ``"none"``.
+
+    Returns
+    -------
+    str or None
+        ``"standardization"``, ``"minmax"`` or ``"none"``, or ``None`` when
+        *value* is not a string naming one of them.
+    """
+    if not isinstance(value, str):
+        return None
+    squashed = value.strip().lower().replace("-", "").replace("_", "").replace(" ", "")
+    if squashed in _VALID_SCALING:
+        return squashed
+    return _SCALING_ALIASES.get(squashed)
+
+
 def _resolve_legacy_alias(
     legacy_name: str,
     legacy_value: Any,
@@ -293,9 +332,14 @@ class PreprocessingConfig(BaseEstimator):
         when ``target_aware=True``. ``"lightgbm"`` requires the optional
         ``pretab[lightgbm]`` dependency; a clear install error is raised at fit
         time if it is missing.
-    scaling : str or None, default=None
-        Scaling method applied to numerical features (e.g. ``"standardization"``,
-        ``"minmax"``, ``"robust"``).
+    scaling : {"standardization", "minmax", "none"} or None, default=None
+        Scaler applied to numerical features before the numerical method
+        (``StandardScaler`` or ``MinMaxScaler``); ``"none"`` leaves the step
+        out. Other transforms, such as ``"robust"`` or ``"quantile"``, are
+        numerical methods: set them through ``numerical_method``. The step is
+        skipped when it would repeat the numerical method, and it has no
+        effect with ``numerical_method="none"``, which emits a
+        ``ConfigWarning``.
     feature_preprocessing : dict[str, str] or None, default=None
         Per-column preprocessing override, mapping a column name to a method
         that replaces ``numerical_method``/``categorical_method`` for that
@@ -359,14 +403,17 @@ class PreprocessingConfig(BaseEstimator):
             raise invalid_param_error("PreprocessingConfig", "n_bins", self.n_bins, "must be >= 2")
         if self.n_knots is not None and self.n_knots < 2:
             raise invalid_param_error("PreprocessingConfig", "n_knots", self.n_knots, "must be >= 2")
-        if self.scaling_strategy not in _VALID_SCALING_STRATEGY:
-            raise invalid_param_error(
-                "PreprocessingConfig",
-                "scaling_strategy",
-                self.scaling_strategy,
-                "must be one of the known scaling strategies",
-                sorted(x for x in _VALID_SCALING_STRATEGY if x is not None),
-            )
+        for scaling_field in ("scaling_strategy", "scaling"):
+            scaling_value = getattr(self, scaling_field)
+            if scaling_value is not None and _canonical_scaling(scaling_value) is None:
+                raise invalid_param_error(
+                    "PreprocessingConfig",
+                    scaling_field,
+                    scaling_value,
+                    "must name a scaler applied before the numerical method, or 'none' to leave it out. "
+                    "To use another transform such as 'robust' or 'quantile', set numerical_method instead",
+                    sorted(_VALID_SCALING),
+                )
         if self.binning_strategy not in _VALID_BINNING_STRATEGY:
             raise invalid_param_error(
                 "PreprocessingConfig",
@@ -469,6 +516,19 @@ class PreprocessingConfig(BaseEstimator):
         self._resolved_scaling = _resolve_legacy_alias(
             "scaling_strategy", self.scaling_strategy, "scaling", self.scaling
         )
+        # PreTab leaves the scaling step out for numerical_method="none", so a
+        # scaler requested alongside it would silently do nothing.
+        if _canonical_scaling(self._resolved_numerical_method) == "none" and _canonical_scaling(
+            self._resolved_scaling
+        ) in {"standardization", "minmax"}:
+            warn_config(
+                f"PreprocessingConfig: scaling={self._resolved_scaling!r} has no effect with "
+                f"numerical_method={self._resolved_numerical_method!r}, which passes numerical columns "
+                "through unchanged. "
+                f"Set numerical_method={_canonical_scaling(self._resolved_scaling)!r} to scale them, "
+                "or remove scaling.",
+                stacklevel=4,
+            )
         self._resolved_output_dim = self._resolve_output_dim()
         self._resolved_target_aware = self._resolve_target_aware()
         self._resolved_placement_strategy = self._resolve_placement_strategy()
