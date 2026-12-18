@@ -204,5 +204,7 @@ def test_memory_efficient_predictions_and_gradients_match_standard_path(tabr_fac
 
 
 def test_embedding_construction_prints_nothing(tabr_factory, capsys):
-    tabr_factory(use_embeddings=True, d_model=4)
+    # The factory's numerical feature has two columns, which PLR (TabR's default
+    # embedding_type) rejects at construction; linear embeddings accept it.
+    tabr_factory(use_embeddings=True, embedding_type="linear", d_model=4)
     assert capsys.readouterr().out == ""
