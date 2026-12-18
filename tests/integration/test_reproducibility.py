@@ -141,6 +141,61 @@ class TestNoLeakageOnRefit:
         )
 
 
+def _learnable_activation_case(architecture: str):
+    """Return an estimator class and a config holding a learnable nn.PReLU."""
+    from deeptab.configs import FTTransformerConfig, MLPConfig
+    from deeptab.models import FTTransformerRegressor
+
+    if architecture == "MLP":
+        return MLPRegressor, MLPConfig(layer_sizes=[16, 8], activation=torch.nn.PReLU(), dropout=0.0), "activation"
+    config = FTTransformerConfig(d_model=16, n_layers=1, n_heads=2, embedding_activation=torch.nn.PReLU())
+    return FTTransformerRegressor, config, "embedding_activation"
+
+
+_LEARNABLE_TRAINER = TrainerConfig(max_epochs=2, batch_size=32, lr=0.1)
+
+_QUIET_FIT: dict[str, Any] = {"enable_progress_bar": False, "enable_model_summary": False, "logger": False}
+
+
+@pytest.mark.parametrize("architecture", ["MLP", "FTTransformer"])
+class TestLearnableConfigModules:
+    """Module-valued config fields (e.g. a learnable PReLU) are copied, never trained in place."""
+
+    def test_fit_leaves_the_config_module_untouched(self, regression_data, architecture):
+        X, y = regression_data
+        estimator_cls, config, field = _learnable_activation_case(architecture)
+        module = getattr(config, field)
+        weight = module.weight.detach().clone()
+
+        model = estimator_cls(model_config=config, trainer_config=_LEARNABLE_TRAINER, random_state=SEED)
+        model.fit(X, y, **_QUIET_FIT)
+
+        assert getattr(config, field) is module
+        assert torch.equal(module.weight, weight)
+        network = model._task_model
+        assert isinstance(network, torch.nn.Module)
+        assert all(submodule is not module for submodule in network.modules())
+
+    def test_refit_with_the_same_seed_reproduces_the_first_fit(self, regression_data, architecture):
+        X, y = regression_data
+        estimator_cls, config, _ = _learnable_activation_case(architecture)
+        model = estimator_cls(model_config=config, trainer_config=_LEARNABLE_TRAINER, random_state=SEED)
+        first = model.fit(X, y, **_QUIET_FIT).predict(X)
+        second = model.fit(X, y, **_QUIET_FIT).predict(X)
+        np.testing.assert_array_equal(first, second)
+
+    def test_estimators_sharing_a_config_do_not_affect_each_other(self, regression_data, architecture):
+        X, y = regression_data
+        estimator_cls, config, _ = _learnable_activation_case(architecture)
+        model = estimator_cls(model_config=config, trainer_config=_LEARNABLE_TRAINER, random_state=SEED)
+        predictions = model.fit(X, y, **_QUIET_FIT).predict(X)
+
+        other = estimator_cls(model_config=config, trainer_config=_LEARNABLE_TRAINER, random_state=ALT_SEED)
+        other.fit(X, y, **_QUIET_FIT)
+
+        np.testing.assert_array_equal(model.predict(X), predictions)
+
+
 _has_cuda = torch.cuda.is_available()
 
 _has_mps = hasattr(torch, "mps") and hasattr(torch.backends, "mps") and torch.backends.mps.is_available()

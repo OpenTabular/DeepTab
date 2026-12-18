@@ -596,6 +596,10 @@ model.fit(X_train, y_train)
 ```
 
 Running the same script twice produces bit-identical predictions on the same hardware.
+This also holds when you refit an estimator or fit several estimators that share
+one config object. The network is built from a copy of the model config, so
+module-valued fields, such as a learnable `nn.PReLU()` activation, are never
+trained in place.
 
 ### `set_seed`: standalone utility
 
