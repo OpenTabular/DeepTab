@@ -1,3 +1,4 @@
+import copy
 from collections.abc import Callable
 from inspect import Parameter, signature
 
@@ -52,7 +53,9 @@ class TaskModel(pl.LightningModule):
     model_class : type[nn.Module]
         Architecture class to instantiate (e.g. ``ResNet``).
     config : dataclass
-        Architecture configuration dataclass (e.g. ``ResNetConfig``).
+        Architecture configuration dataclass (e.g. ``ResNetConfig``). The
+        architecture is built from a deep copy, so module-valued fields such
+        as a learnable ``nn.PReLU`` activation are never trained in place.
     feature_information : tuple
         Three-tuple ``(num_feature_info, cat_feature_info,
         embedding_feature_info)`` produced by
@@ -311,8 +314,13 @@ class TaskModel(pl.LightningModule):
             parameter.kind is Parameter.VAR_KEYWORD for parameter in model_parameters.values()
         ):
             kwargs["is_binary_classification"] = not lss and num_classes == 2
+        # Build from a private copy of the config. Architectures register
+        # module-valued fields (e.g. a learnable nn.PReLU activation) as
+        # submodules, so building from the caller's config would train that
+        # object in place: a refit would start from trained weights, and every
+        # estimator sharing the config would change with each fit.
         self.estimator = model_class(
-            config=config,
+            config=copy.deepcopy(config),
             feature_information=feature_information,
             num_classes=output_dim,
             lss=lss,
