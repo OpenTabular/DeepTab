@@ -113,6 +113,7 @@ class SklearnBaseLSS(SklearnBase):
         distributional_kwargs=None,
         monitor: str | None = None,
         mode: str | None = None,
+        stratify: bool = True,
     ):
         """Builds the model using the provided training data.
 
@@ -159,6 +160,10 @@ class SklearnBaseLSS(SklearnBase):
         distributional_kwargs : dict, optional
             Family constructor options, such as quantiles or mixture size.
             Reuses the selected options when omitted for the same family.
+        stratify : bool, default=True
+            Whether to stratify the automatic validation split on the class
+            labels for ``family="categorical"``. Set to False for a purely
+            random split. Has no effect on the other families.
 
         Returns
         -------
@@ -229,6 +234,7 @@ class SklearnBaseLSS(SklearnBase):
             random_state=random_state,
             regression=getattr(self, "family_name", None) != "categorical",
             vector_targets=self.family_name == "dirichlet",
+            stratify=stratify,
             **dataloader_kwargs,
         )
         self._data_module.input_columns_ = self.input_columns_
@@ -327,7 +333,9 @@ class SklearnBaseLSS(SklearnBase):
         val_size : float or None, default=None
             The proportion of the dataset to include in the validation split if `X_val` is None.
             Ignored if `X_val` is provided. Falls back to the active `TrainerConfig`'s
-            value, or 0.2 when no `TrainerConfig` is set.
+            value, or 0.2 when no `TrainerConfig` is set. For ``family="categorical"``
+            the split is stratified on the labels unless the active
+            `TrainerConfig` sets ``stratify=False``.
         X_val : DataFrame or array-like, shape (n_samples, n_features), optional
             The validation input samples. If provided, `X` and `y` are not split and this data is used for validation.
         y_val : array-like, shape (n_samples,) or (n_samples, n_targets), optional
@@ -492,7 +500,7 @@ class SklearnBaseLSS(SklearnBase):
                 random_state=self.random_state if random_state is None else random_state,
                 batch_size=batch_size,
                 shuffle=shuffle,
-                stratify=False,
+                stratify=tc.stratify,
                 dataloader_kwargs=dataloader_kwargs,
             )
 
@@ -529,6 +537,7 @@ class SklearnBaseLSS(SklearnBase):
                 dataloader_kwargs=dataloader_kwargs,
                 monitor=monitor,
                 mode=mode,
+                stratify=tc.stratify,
             )
 
         else:
