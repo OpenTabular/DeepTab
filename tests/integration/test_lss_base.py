@@ -630,3 +630,40 @@ def test_legacy_lss_bundle_loads_without_distributional_kwargs(tmp_path, fitted_
     loaded = MLPLSS.load(path)
     assert loaded.distributional_kwargs_ == {}
     np.testing.assert_allclose(loaded.predict(_X[:4]), fitted_mlplss.predict(_X[:4]), atol=1e-6)
+
+
+def _validation_rows(model):
+    return sorted(model._data_module.X_val.index.tolist())
+
+
+@pytest.mark.parametrize("stratify", [True, False])
+def test_categorical_split_follows_trainer_config_stratify_like_the_classifier(stratify):
+    """family="categorical" splits exactly as MLPClassifier does under the same TrainerConfig."""
+    from deeptab.models.mlp import MLPClassifier
+
+    features = _X[:60]
+    labels = np.array([0, 1, 2] * 20)
+    config = TrainerConfig(max_epochs=1, batch_size=16, stratify=stratify)
+    options = {"random_state": 0, "enable_progress_bar": False, "logger": False}
+    lss = MLPLSS(trainer_config=config).fit(features, labels, family="categorical", **options)
+    classifier = MLPClassifier(trainer_config=config).fit(features, labels, **options)
+
+    assert getattr(lss._data_module, "stratify", None) is stratify
+    assert _validation_rows(lss) == _validation_rows(classifier)
+
+
+def test_categorical_fit_without_stratification_accepts_a_singleton_class():
+    labels = np.array([0] * 30 + [1] * 29 + [2])
+    model = MLPLSS(trainer_config=TrainerConfig(max_epochs=1, batch_size=16, stratify=False))
+    model.fit(_X[:60], labels, family="categorical", random_state=0, enable_progress_bar=False, logger=False)
+    assert model.is_fitted_
+
+
+@pytest.mark.parametrize("stratify", [True, False])
+def test_categorical_continuation_follows_trainer_config_stratify(stratify):
+    labels = np.array([0, 1, 2] * 20)
+    model = MLPLSS(trainer_config=TrainerConfig(max_epochs=1, batch_size=16, stratify=stratify))
+    options = {"family": "categorical", "random_state": 0, "enable_progress_bar": False, "logger": False}
+    model.fit(_X[:60], labels, **options)
+    model.fit(_X[:60], labels, rebuild=False, **options)
+    assert getattr(model._data_module, "stratify", None) is stratify

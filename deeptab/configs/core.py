@@ -645,7 +645,8 @@ class TrainerConfig(BaseEstimator):
         Whether to shuffle training data before each epoch.
     stratify : bool, default=True
         Whether to stratify the validation split on ``y`` for classification
-        tasks, so the train and validation sets keep the same class
+        tasks (classifiers and ``family="categorical"`` distributional
+        estimators), so the train and validation sets keep the same class
         proportions. Has no effect on regression, where a continuous target
         cannot be stratified. Set to ``False`` to draw a purely random split.
     patience : int, default=15
