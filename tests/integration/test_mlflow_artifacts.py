@@ -37,3 +37,18 @@ def test_checkpoint_upload_follows_mlflow_log_model(log_model, tmp_path):
         assert "checkpoints/best_model.ckpt" in checkpoints
     else:
         assert checkpoints == []
+
+
+def test_random_state_tag_records_the_seed_the_fit_used(tmp_path):
+    tracking = pytest.importorskip("mlflow.tracking")
+
+    observability = ObservabilityConfig(root_dir=str(tmp_path / "run outputs"), experiment_trackers=["mlflow"])
+    features = np.random.default_rng(0).normal(size=(60, 3))
+    model = MLPRegressor(observability_config=observability)
+    model.fit(features, features[:, 0], random_state=7, max_epochs=1, accelerator="cpu", enable_progress_bar=False)
+
+    client = tracking.MlflowClient(observability.mlflow_tracking_uri)
+    experiment = client.get_experiment_by_name(observability.mlflow_experiment_name)
+    assert experiment is not None
+    (run,) = client.search_runs([experiment.experiment_id])
+    assert run.data.tags["deeptab.random_state"] == "7"

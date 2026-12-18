@@ -139,3 +139,44 @@ def test_lss_fit_without_trackers_writes_no_lightning_logs(tmp_path, monkeypatch
         checkpoint_path=str(tmp_path / "checkpoints"),
     )
     assert not (tmp_path / "lightning_logs").exists()
+
+
+@pytest.mark.parametrize(
+    "model_cls, fit_options", [(MLPRegressor, {}), (MLPLSS, {"family": "normal"})], ids=["regressor", "lss"]
+)
+@pytest.mark.parametrize(
+    "constructor_seed, fit_seed, expected",
+    [(None, 7, 7), (3, 7, 7), (3, None, 3), (None, None, None)],
+    ids=["fit-only", "fit-wins", "constructor-only", "unseeded"],
+)
+def test_run_record_stores_the_seed_the_fit_used(
+    model_cls, fit_options, constructor_seed, fit_seed, expected, tmp_path
+):
+    """config.yaml and fit.started describe this run's seed: the fit() argument, else the constructor's."""
+    import json
+
+    yaml = pytest.importorskip("yaml")
+    pytest.importorskip("structlog")
+    observability = ObservabilityConfig(
+        root_dir=str(tmp_path), structured_logging=True, log_to_file=True, log_to_console=False
+    )
+    model = model_cls(observability_config=observability, random_state=constructor_seed)
+    features = np.random.default_rng(0).standard_normal((48, 3))
+    model.fit(
+        features,
+        features[:, 0],
+        random_state=fit_seed,
+        max_epochs=1,
+        batch_size=16,
+        accelerator="cpu",
+        enable_progress_bar=False,
+        **fit_options,
+    )
+
+    run_dir = Path(model._run_dir)
+    assert yaml.safe_load((run_dir / "config.yaml").read_text())["random_state"] == expected
+    events = [json.loads(line) for line in (run_dir / "lifecycle.jsonl").read_text().splitlines()]
+    (started,) = [event for event in events if event["event"] == "fit.started"]
+    assert started["random_state"] == expected
+    # The estimator's own parameter is not changed by a fit-time seed.
+    assert model.get_params()["random_state"] == constructor_seed

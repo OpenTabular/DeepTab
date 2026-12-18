@@ -776,7 +776,7 @@ class _FitMixin:
 
             set_seed(random_state)
 
-        _run_dir_name = self._start_fit_run(X)
+        _run_dir_name = self._start_fit_run(X, random_state=random_state)
 
         if rebuild is None:
             rebuild = not self._is_pretrained
@@ -901,13 +901,22 @@ class _FitMixin:
         self._finish_fit_run(X, checkpoint_callback, best_epoch=_best_epoch, train_started=_t_train)
         return self
 
-    def _start_fit_run(self, X: Any) -> str | None:
+    def _start_fit_run(self, X: Any, *, random_state: int | None) -> str | None:
         """Start the run of one ``fit()`` call and emit ``fit.started``.
 
         Assigns a fresh run id and, when an ``ObservabilityConfig`` is attached,
         creates the per-run directory, writes ``config.yaml`` into it and
         (re-)builds the structured event logger so ``lifecycle.jsonl`` lands in
         that directory.
+
+        Parameters
+        ----------
+        X : array-like
+            Training features of this fit.
+        random_state : int or None
+            The seed this fit uses: the ``fit()`` argument, else the
+            constructor's ``random_state``. It is what ``config.yaml``,
+            ``fit.started`` and the MLflow ``deeptab.random_state`` tag record.
 
         Returns
         -------
@@ -919,6 +928,7 @@ class _FitMixin:
         # concurrent/repeated runs are distinguishable in the event log.
         self._run_id = uuid.uuid4().hex[:8]
         self._fit_start_ms = time.monotonic()
+        self._run_random_state = random_state
 
         # Create a run directory whenever an ObservabilityConfig is present
         # so that ModelCheckpoint always writes into <run_dir>/checkpoints/
@@ -930,9 +940,11 @@ class _FitMixin:
             from deeptab.core.observability import create_run_dir, write_run_config
 
             self._run_dir, _run_dir_name = create_run_dir(_obs_config, self._run_id)
-            # Write config.yaml to the run directory.
+            # Write config.yaml to the run directory. It records this run, so
+            # random_state is the seed the fit used, not only the constructor's.
             try:
-                write_run_config(self._run_dir, self.get_params())  # type: ignore[attr-defined]
+                run_params = {**self.get_params(), "random_state": random_state}  # type: ignore[attr-defined]
+                write_run_config(self._run_dir, run_params)
             except Exception:  # noqa: S110
                 pass
             # (Re-)build the per-run structured logger so lifecycle.jsonl
@@ -949,7 +961,7 @@ class _FitMixin:
             n_features=(
                 X.shape[1] if hasattr(X, "shape") else (len(X.columns) if hasattr(X, "columns") else len(X[0]))
             ),
-            random_state=getattr(self, "random_state", None),
+            random_state=random_state,
         )
         return _run_dir_name
 
@@ -1147,7 +1159,7 @@ class _FitMixin:
         for tag_key, tag_val in {
             "deeptab.model_class": type(self).__name__,
             "deeptab.version": _dtv,
-            "deeptab.random_state": str(getattr(self, "random_state", None)),
+            "deeptab.random_state": str(getattr(self, "_run_random_state", getattr(self, "random_state", None))),
         }.items():
             client.set_tag(run_id, tag_key, tag_val)
 
