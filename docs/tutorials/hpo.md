@@ -56,6 +56,12 @@ consistently throughout the search. User callbacks are preserved; an internal
 callback sets pruning only for trials, without modifying the supplied callback
 list or attaching trial pruning to the final fit.
 
+Seeding follows the same rule. A `random_state` passed to `optimize_hparams()`
+takes precedence over the constructor's, as it does in `fit()`, and the chosen
+seed drives every fit and the Bayesian optimizer itself. A seeded search on the
+same data and hardware therefore proposes the same trials and returns the same
+winner when repeated.
+
 HPO explicitly rebuilds the baseline, trials, and final winner. It does not
 continue a prior `pretrain()` warm start; the existing fit warning is emitted
 when pretrained embeddings are discarded.

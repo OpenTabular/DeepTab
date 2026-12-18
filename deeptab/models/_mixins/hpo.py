@@ -95,7 +95,11 @@ class _HyperparameterMixin:
         custom_search_space : dict or None, optional
             Map parameter names to replacement search dimensions.
         **optimize_kwargs
-            Additional keyword arguments passed to ``fit``.
+            Additional keyword arguments passed to ``fit``. A ``random_state``
+            given here seeds every fit of the search and the Bayesian optimizer
+            itself, overriding the constructor's ``random_state``. With a seed
+            from either source, repeating the search on the same data and
+            hardware proposes the same trials and returns the same result.
 
         Returns
         -------
@@ -127,9 +131,13 @@ class _HyperparameterMixin:
         # for all fits of the search scores every trial on the same rows.
         if X_val is None and base_fit_kwargs.get("random_state") is None and self.random_state is None:
             base_fit_kwargs["random_state"] = int(np.random.randint(0, 2**31 - 1))
-        # A seeded fit() resets NumPy's global generator. Drawing the optimizer's
-        # seed before the first fit keeps gp_minimize from repeating its points.
-        search_seed = self.random_state
+        # The optimizer follows the seed the fits use: a random_state passed to
+        # this method overrides the constructor's, as it does in fit(). A seeded
+        # fit() resets NumPy's global generator, so an unseeded search draws its
+        # seed before the first fit to keep gp_minimize from repeating its points.
+        search_seed = optimize_kwargs.get("random_state")
+        if search_seed is None:
+            search_seed = self.random_state
         if search_seed is None:
             search_seed = int(np.random.randint(0, 2**31 - 1))
         if embeddings is not None:

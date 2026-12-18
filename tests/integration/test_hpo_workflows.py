@@ -260,3 +260,45 @@ def test_seeded_search_still_draws_different_starting_points(monkeypatch, tmp_pa
         fit_options["random_state"] = 7
     model.optimize_hparams(features, features[:, 0], time=11, max_epochs=1, **fit_options)
     assert len(set(tried[:10])) == 10
+
+
+def _recorded_search(monkeypatch, *, constructor_seed, fit_seed):
+    """Run a stub search and return the seed and points the optimizer used."""
+    from skopt.space import Real
+
+    import deeptab.models._mixins.hpo as hpo_module
+
+    monkeypatch.setattr(hpo_module, "get_search_space", lambda *args, **kwargs: (["lr"], [Real(0.1, 0.2)]))
+    real_gp_minimize = hpo_module.gp_minimize
+    recorded: dict[str, Any] = {}
+
+    def recording_gp_minimize(*args, **kwargs):
+        result = real_gp_minimize(*args, **kwargs)
+        assert result is not None
+        recorded["seed"] = kwargs["random_state"]
+        recorded["points"] = [point[0] for point in result.x_iters]
+        return result
+
+    monkeypatch.setattr(hpo_module, "gp_minimize", recording_gp_minimize)
+    model = _SearchEstimator(SimpleNamespace(get=lambda lr, default: (lr - 0.13) ** 2), random_state=constructor_seed)
+    fit_options = {} if fit_seed is None else {"random_state": fit_seed}
+    model.optimize_hparams([[1.0]], [1.0], regression=True, time=11, **fit_options)
+    if fit_seed is not None:
+        assert all(fit["kwargs"]["random_state"] == fit_seed for fit in model.fits)
+    return recorded
+
+
+@pytest.mark.parametrize("constructor_seed", [None, 3])
+def test_search_seed_follows_the_random_state_passed_to_the_search(monkeypatch, constructor_seed):
+    """A random_state passed to optimize_hparams seeds the optimizer, as it seeds every fit."""
+    first = _recorded_search(monkeypatch, constructor_seed=constructor_seed, fit_seed=7)
+    second = _recorded_search(monkeypatch, constructor_seed=constructor_seed, fit_seed=7)
+    assert first["seed"] == second["seed"] == 7
+    assert first["points"] == second["points"]
+
+
+def test_search_seed_falls_back_to_the_constructor_random_state(monkeypatch):
+    first = _recorded_search(monkeypatch, constructor_seed=3, fit_seed=None)
+    second = _recorded_search(monkeypatch, constructor_seed=3, fit_seed=None)
+    assert first["seed"] == second["seed"] == 3
+    assert first["points"] == second["points"]
