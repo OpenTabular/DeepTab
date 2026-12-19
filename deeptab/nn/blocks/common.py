@@ -1910,13 +1910,19 @@ class ConvRNN(nn.Module):
                 [nn.Parameter(torch.randn(self.hidden_size, self.hidden_size)) for _ in range(self.num_layers)]
             )
 
+        # A dilated kernel spans dilation * (d_conv - 1) + 1 positions. Padding by
+        # dilation * (d_conv - 1) and cropping to the input length in forward()
+        # keeps the sequence length for every dilation, and the convolution
+        # reads, for each position, only that position and earlier ones.
+        conv_padding = self.dilation * (self.d_conv - 1)
+
         # First Conv1d layer uses input_size
         self.convs.append(
             nn.Conv1d(
                 in_channels=self.input_size,
                 out_channels=self.input_size,
                 kernel_size=self.d_conv,
-                padding=self.d_conv - 1,
+                padding=conv_padding,
                 bias=self.conv_bias,
                 groups=self.input_size,
                 dilation=self.dilation,
@@ -1931,7 +1937,7 @@ class ConvRNN(nn.Module):
                     in_channels=self.hidden_size,
                     out_channels=self.hidden_size,
                     kernel_size=self.d_conv,
-                    padding=self.d_conv - 1,
+                    padding=conv_padding,
                     bias=self.conv_bias,
                     groups=self.hidden_size,
                     dilation=self.dilation,

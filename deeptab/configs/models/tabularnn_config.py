@@ -37,7 +37,10 @@ class TabulaRNNConfig(BaseModelConfig):
     d_conv : int, default=4
         Size of the convolutional layer for embedding features.
     dilation : int, default=1
-        Dilation factor for the convolution.
+        Dilation factor for the convolution. Each convolution is padded by
+        ``dilation * (d_conv - 1)``, so the number of feature tokens is kept
+        and the convolution reads, for each token, only that token and
+        earlier ones.
     conv_bias : bool, default=True
         Whether to use bias in the convolutional layers.
     head_layer_sizes : list, default=[]

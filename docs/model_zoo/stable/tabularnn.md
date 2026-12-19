@@ -42,6 +42,8 @@ The default config uses `d_model=128`, `model_type="RNN"`, `n_layers=4`, `rnn_dr
 
 > **Configuration note:** `rnn_dropout` is applied explicitly between recurrent blocks during training, not after the final block. Each block contains a single-layer RNN, so PyTorch's internal RNN dropout cannot regularize the gaps between these separate modules. Evaluation disables dropout, and a one-block model has no inter-block dropout.
 
+> **Configuration note:** Each depthwise convolution is padded by `dilation * (d_conv - 1)`, so `dilation=3` with `d_conv=4` gives padding 9. Padding and the existing crop keep one output per feature token, and the convolution reads, for each token, only that token and earlier ones. (`model_type="mLSTM"` has a second, symmetric convolution inside its block, which also reads the next token whatever the dilation.) Previously the padding ignored `dilation`: `dilation=2` made each token read later tokens, and larger values dropped feature tokens or failed. Models saved by earlier versions with `dilation > 1` no longer reproduce their old predictions. Retrain them.
+
 `model_type="mLSTM"` and `model_type="sLSTM"` carry their recurrent state from one feature token to the next within each row, so a row's prediction never depends on the other rows in its batch.
 
 > **Configuration note:** Previously, both blocks averaged their state across the batch and the sequence. Predictions changed with batch composition, and sLSTM collapsed every batch into a single token. Models saved by earlier versions with either block no longer reproduce their old predictions, and sLSTM checkpoints also contain a normalization layer that no longer exists, so they fail strict loading. Retrain them.
