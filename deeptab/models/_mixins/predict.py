@@ -174,7 +174,8 @@ class _PredictMixin:
         Parameters
         ----------
         X : array-like or DataFrame of shape (n_samples, n_features)
-            Input features to encode.
+            Input features to encode. They are coerced and checked against
+            the columns seen during ``fit`` exactly as in ``predict``.
         embeddings : array-like or None, optional
             Pre-computed external embeddings aligned with the rows of *X*.
         batch_size : int, default=64
@@ -193,6 +194,10 @@ class _PredictMixin:
         ValueError
             If the model has not been fitted, lacks an embedding layer, or
             has no supported contextualizing block.
+        deeptab.core.exceptions.ColumnCountError
+            If the number of columns differs from ``n_features_in_``.
+        deeptab.core.exceptions.ColumnNameError
+            If the column names differ from ``feature_names_in_``.
 
         Notes
         -----
@@ -216,6 +221,9 @@ class _PredictMixin:
         if self._task_model is None or self._data_module is None:
             raise ValueError("The model or data module has not been fitted yet.")
 
+        # Coerce and check X as predict() does, so both accept the same input
+        # and reject the same column mismatches.
+        X = validate_input_features(self, X)
         encoded_dataset = self._data_module.preprocess_new_data(X, embeddings)
         data_loader = DataLoader(encoded_dataset, batch_size=batch_size, shuffle=False)
 

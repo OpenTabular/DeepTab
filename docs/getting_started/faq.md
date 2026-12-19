@@ -537,6 +537,8 @@ features = tokens.mean(dim=1).cpu().numpy()
 
 For clustering or another estimator that expects a two-dimensional matrix, choose an explicit pooling method, such as the token mean above. If a CLS token is enabled, you can instead select its configured prepend or append position. `encode()` itself does not pool or apply the prediction head.
 
+`encode()` takes the same input as `predict()`: boolean columns, pandas `category` and `string` columns and missing values are handled alike, and a different number or naming of columns raises the same `ColumnCountError` or `ColumnNameError`.
+
 Classifier and regressor wrappers accept external embeddings with `model.encode(X_test, embeddings=...)`; supply them again if they were used at fit time, keeping the rows aligned. LSS retains `encode(X_test, batch_size=64)`, with `batch_size` also accepted as the second positional argument.
 
 ```{note}

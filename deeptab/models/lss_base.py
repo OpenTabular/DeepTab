@@ -777,7 +777,8 @@ class SklearnBaseLSS(SklearnBase):
         Parameters
         ----------
         X : array-like or DataFrame
-            Input data to be encoded.
+            Input data to be encoded. It is coerced and checked against the
+            columns seen during ``fit`` exactly as in ``predict``.
         batch_size : int, optional, default=64
             Batch size for encoding.
 
@@ -794,6 +795,10 @@ class SklearnBaseLSS(SklearnBase):
             no supported contextualizing block.
         AttributeError
             If the backbone has no embedding layer.
+        deeptab.core.exceptions.ColumnCountError
+            If the number of columns differs from ``n_features_in_``.
+        deeptab.core.exceptions.ColumnNameError
+            If the column names differ from ``feature_names_in_``.
 
         Notes
         -----
