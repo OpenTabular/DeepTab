@@ -162,6 +162,38 @@ def fill_unobserved_columns(df: pd.DataFrame) -> tuple[pd.DataFrame, list[Any]]:
     return df, filled
 
 
+def fill_unobserved_training_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Fill the columns of a training partition that hold no observed value.
+
+    :func:`ensure_dataframe` fills the columns that are empty in all the data
+    passed to ``fit()``. A column can still be empty in the training partition
+    of an automatic validation split, when its observed values all fell into
+    the validation partition. The preprocessor is fitted on the training
+    partition, so such a column is filled here in the same way and named in a
+    :class:`~deeptab.core.exceptions.DataWarning`.
+
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        The training partition a preprocessor is about to be fitted on.
+
+    Returns
+    -------
+    pandas.DataFrame
+        *df* itself, or a copy with the unobserved columns filled.
+    """
+    df, filled = fill_unobserved_columns(df)
+    if filled:
+        warn_data(
+            f"The following column(s) have no observed value in the training partition and were "
+            f"imputed with a constant there: {[str(c) for c in filled]}. Their observed values all "
+            f"fell into the validation partition. Consider dropping these columns or passing "
+            f"X_val explicitly.",
+            stacklevel=4,
+        )
+    return df
+
+
 def set_input_feature_attributes(estimator: Any, X: pd.DataFrame) -> None:
     """Set fitted-input attributes following sklearn conventions."""
     estimator.n_features_in_ = X.shape[1]
