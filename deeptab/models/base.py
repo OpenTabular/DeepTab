@@ -427,10 +427,19 @@ class SklearnBase(
         (a config object or ``None``) also updates the configuration ``fit()``
         trains with, so ``fit()`` and ``clone()`` follow ``get_params()``.
 
+        On an estimator constructed without configs, flat preprocessing
+        parameters adjust PreTab's defaults. The v1 names that PreTab 1.0
+        renamed, such as ``numerical_preprocessing`` or ``n_bins``, are
+        translated as the deprecated ``PreprocessingConfig`` fields of the same
+        name; the others, such as ``cat_cutoff``, are passed on as they are.
+
         Raises
         ------
         ValueError
             If a key in ``parameters`` does not name a recognised parameter.
+        deeptab.core.exceptions.ConfigError
+            If ``PreprocessingConfig`` rejects the value of such a v1 name.
+            The estimator is left unchanged.
         """
         if not parameters:
             return self
@@ -521,6 +530,24 @@ class SklearnBase(
                 "with `estimator.get_params().keys()`."
             )
 
+        # Build the preprocessor the next fit() uses before any state changes,
+        # so a rejected value leaves the estimator as it was. A new preprocessor
+        # also leaves the one a previous fit() was fitted with untouched.
+        preprocessor_params = {k: v for k, v in parameters.items() if k in self._preprocessor_arg_names}
+        preprocessor_state = None
+        if preprocessor_params:
+            preprocessor_kwargs = {**self._preprocessor_kwargs, **preprocessor_params}
+            preprocessor_state = (
+                preprocessor_kwargs,
+                self._build_flat_preprocessor(
+                    preprocessor_kwargs,
+                    random_state=parameters.get("random_state", self.random_state),
+                    observability_config=parameters.get(
+                        "observability_config", getattr(self, "_observability_config", None)
+                    ),
+                ),
+            )
+
         if "observability_config" in parameters:
             self._apply_observability_config(parameters["observability_config"])
 
@@ -533,18 +560,50 @@ class SklearnBase(
                 self._set_config_param(k, parameters[k])
 
         config_params = {k: v for k, v in parameters.items() if k in valid_config_fields}
-        preprocessor_params = {k: v for k, v in parameters.items() if k in self._preprocessor_arg_names}
 
         if config_params:
             self._config_kwargs.update(config_params)
             for k, v in config_params.items():
                 setattr(self.config, k, v)
 
-        if preprocessor_params:
-            self._preprocessor_kwargs.update(preprocessor_params)
-            self._preprocessor.set_params(**self._preprocessor_kwargs)  # type: ignore[attr-defined]
+        if preprocessor_state is not None:
+            self._preprocessor_kwargs, self._preprocessor = preprocessor_state
 
         return self
+
+    def _build_flat_preprocessor(self, preprocessor_kwargs: dict, *, random_state, observability_config):
+        """Build the preprocessor that flat preprocessing parameters describe.
+
+        Like a default-constructed estimator's, it starts from PreTab's
+        defaults. Flat names that PreTab accepts, such as ``cat_cutoff``, are
+        passed on as they are. The others are v1 names that PreTab 1.0
+        renamed, such as ``numerical_preprocessing`` or ``n_bins``; they are
+        translated as the deprecated ``PreprocessingConfig`` fields of the same
+        name.
+
+        Raises
+        ------
+        deeptab.core.exceptions.ConfigError
+            If ``PreprocessingConfig`` rejects the value of a v1 name.
+        """
+        preprocessor = build_preprocessor(
+            None, task=type(self)._task, random_state=random_state, observability_config=observability_config
+        )
+        accepted = preprocessor.get_params(deep=False)
+        renamed = {k: v for k, v in preprocessor_kwargs.items() if k not in accepted}
+        translated: dict = {}
+        if renamed:
+            with warnings.catch_warnings():
+                # Without n_bins or n_knots the width stays PreTab's default, so
+                # the notice that PreprocessingConfig picks a width does not apply.
+                warnings.filterwarnings(
+                    "ignore", message="PreprocessingConfig: 'output_dim' was not set", category=FutureWarning
+                )
+                translated = PreprocessingConfig(**renamed).to_preprocessor_kwargs()
+            if "n_bins" not in renamed and "n_knots" not in renamed:
+                translated.pop("output_dim", None)
+        preprocessor.set_params(**{**translated, **{k: v for k, v in preprocessor_kwargs.items() if k in accepted}})
+        return preprocessor
 
     def _set_config_param(self, name, value):
         """Assign a config parameter and update the state ``fit()`` reads from it.
