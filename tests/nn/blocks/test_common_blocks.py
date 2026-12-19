@@ -750,7 +750,7 @@ def test_slstm_explicit_state_matches_whole_sequence():
     torch.testing.assert_close(torch.cat([first, second], dim=1), expected)
 
 
-def _convrnn_cfg(model_type="RNN", n_layers=2, residuals=False, rnn_dropout=0.0):
+def _convrnn_cfg(model_type="RNN", n_layers=2, residuals=False, rnn_dropout=0.0, d_conv=3, dilation=1):
     return SimpleNamespace(
         model_type=model_type,
         d_model=8,
@@ -760,9 +760,9 @@ def _convrnn_cfg(model_type="RNN", n_layers=2, residuals=False, rnn_dropout=0.0)
         bias=True,
         conv_bias=True,
         rnn_activation="relu",
-        d_conv=3,
+        d_conv=d_conv,
         residuals=residuals,
-        dilation=1,
+        dilation=dilation,
     )
 
 
@@ -788,6 +788,27 @@ class TestConvRNN:
         rnn = ConvRNN(_convrnn_cfg(residuals=True))
         out, _ = rnn(torch.randn(B, S, 8))
         assert out.shape == (B, S, 8)
+
+    @pytest.mark.parametrize("dilation", [1, 2, 3, 4])
+    @pytest.mark.parametrize("d_conv", [2, 3, 4])
+    def test_dilation_preserves_sequence_length(self, dilation, d_conv):
+        rnn = ConvRNN(_convrnn_cfg(dilation=dilation, d_conv=d_conv, residuals=True))
+        out, _ = rnn(torch.randn(B, S, 8))
+        assert out.shape == (B, S, 8)
+
+    @pytest.mark.parametrize("dilation", [1, 2, 3])
+    def test_dilated_convolution_reads_only_earlier_positions(self, dilation):
+        """A position depends on itself and earlier feature tokens, whatever the dilation."""
+        torch.manual_seed(0)
+        rnn = ConvRNN(_convrnn_cfg(dilation=dilation)).eval()
+        inputs = torch.randn(B, S, 8)
+        changed = inputs.clone()
+        changed[:, -1] = torch.randn(B, 8)
+        with torch.no_grad():
+            out, _ = rnn(inputs)
+            out_changed, _ = rnn(changed)
+        torch.testing.assert_close(out_changed[:, :-1], out[:, :-1])
+        assert not torch.allclose(out_changed[:, -1], out[:, -1])
 
     def test_dropout_changes_output_across_calls_in_train_mode(self):
         # rnn_dropout was silently a no-op: each stacked layer is its own
