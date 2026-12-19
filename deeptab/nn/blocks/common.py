@@ -884,6 +884,26 @@ class EmbeddingLayer(nn.Module):
         return torch.cat([perm, torch.full((1,), self.seq_len, dtype=perm.dtype)])
 
     def check_plr_embedding_compatibility(self, feature_info: tuple):
+        """Reject preprocessing methods that PLR embeddings cannot follow.
+
+        Parameters
+        ----------
+        feature_info : tuple of dict
+            The numerical, categorical and external embedding feature
+            metadata. A feature without a preprocessing method, such as an
+            external embedding, has ``"preprocessing": None`` or no such key
+            and is always compatible.
+
+        Raises
+        ------
+        ValueError
+            If the preprocessing description of a feature contains one of the
+            terms ``"ple"``, ``"one-hot"``, ``"polynomial"``, ``"splines"``,
+            ``"sigmoid"`` or ``"rbf"``. Of the methods a
+            ``PreprocessingConfig`` accepts, the numerical methods ``"ple"``,
+            ``"polynomial"``, ``"sigmoid"`` and ``"rbf"`` have such a
+            description.
+        """
         # List of incompatible preprocessing terms for PLR embedding
         incompatible_terms = ["ple", "one-hot", "polynomial", "splines", "sigmoid", "rbf"]
 
@@ -891,7 +911,9 @@ class EmbeddingLayer(nn.Module):
         for sub_dict in feature_info:
             # Iterate through each feature in the current dictionary
             for feature, properties in sub_dict.items():
-                preprocessing = properties.get("preprocessing", "")
+                # External embeddings are not preprocessed: the data module
+                # reports None for them, which is not a string to search.
+                preprocessing = properties.get("preprocessing") or ""
 
                 # Check for incompatible terms in the preprocessing string
                 for term in incompatible_terms:

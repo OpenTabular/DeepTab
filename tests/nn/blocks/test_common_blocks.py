@@ -435,6 +435,14 @@ class TestEmbeddingLayer:
         out = layer([], [], [torch.randn(B, 8)])
         assert out.shape == (B, 1, 16)
 
+    def test_plr_accepts_external_embeddings(self):
+        """An external embedding is not preprocessed; the data module reports None as its method."""
+        emb_info = {"e0": {"dimension": 8, "preprocessing": None, "categories": None}}
+        layer = EmbeddingLayer(_num_info(3), _cat_info(2), emb_info, _emb_cfg(embedding_type="plr"))
+        out = layer([torch.randn(B, 1)] * 3, [torch.randint(0, 5, (B,))] * 2, [torch.randn(B, 8)])
+        assert out.shape == (B, 6, 16)
+        assert layer.n_tokens == 6
+
     def test_plr_incompatible_preprocessing_raises(self):
         num_info = {"f0": {"dimension": 1, "preprocessing": "one-hot"}}
         layer = EmbeddingLayer(num_info, {}, {}, _emb_cfg(embedding_type="plr"))
