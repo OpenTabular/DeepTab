@@ -90,6 +90,8 @@ The internal [PreTab](https://github.com/OpenTabular/PreTab) preprocessor impute
 
 ```{note}
 A training column that is entirely missing (every row is `NaN`/`None`) has nothing for PreTab to learn a strategy from, so DeepTab fills it with a constant instead (`0` for numeric columns, `"missing"` for object/categorical columns) and emits a `DataWarning`. Consider dropping such columns before calling `fit()`. Validation and prediction inputs are never filled this way: their missing values, including a single-row request with a missing value, are imputed with the strategy learned during `fit()`.
+
+The same holds for a sparse column whose few observed values all fall into the automatic validation split. The preprocessor is fitted on the training partition, where that column is entirely missing, so DeepTab fills it there with the same constant and emits a `DataWarning` naming the column. The values in the validation partition are kept. Which rows the split takes depends on `random_state`; pass `X_val` yourself if such a column must be observed during training.
 ```
 
 ### What if my column names have duplicates?

@@ -1,0 +1,67 @@
+"""``fit()`` must not depend on which rows the automatic validation split takes."""
+
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+from sklearn.model_selection import train_test_split
+
+from deeptab.configs import FTTransformerConfig, MLPConfig, PreprocessingConfig, TrainerConfig
+from deeptab.core.exceptions import DataWarning
+from deeptab.models import MLPLSS, FTTransformerRegressor, MLPClassifier, MLPRegressor
+
+pytestmark = pytest.mark.integration
+
+_N_ROWS = 50
+_SEED = 2
+_FIT: dict[str, Any] = {"accelerator": "cpu", "logger": False, "enable_progress_bar": False}
+
+
+def _data(model_class, kind: str) -> tuple[pd.DataFrame, np.ndarray]:
+    """Return data whose column ``sparse`` is observed only in a row of the validation split."""
+    rng = np.random.default_rng(0)
+    is_classifier = model_class is MLPClassifier
+    targets = rng.integers(0, 2, size=_N_ROWS) if is_classifier else rng.normal(size=_N_ROWS)
+    # The split fit() draws with random_state=_SEED; classifiers stratify it on the labels.
+    _, validation_rows = train_test_split(
+        np.arange(_N_ROWS), test_size=0.2, random_state=_SEED, stratify=targets if is_classifier else None
+    )
+    frame = pd.DataFrame({"a": rng.normal(size=_N_ROWS)})
+    if kind == "numerical":
+        frame["sparse"] = np.nan
+        frame.loc[validation_rows[0], "sparse"] = 3.5
+    else:
+        frame["sparse"] = pd.Series([np.nan] * _N_ROWS, dtype=object)
+        frame.loc[validation_rows[0], "sparse"] = "foo"
+    return frame, targets
+
+
+@pytest.mark.parametrize("model_class", [MLPClassifier, MLPRegressor, MLPLSS, FTTransformerRegressor])
+@pytest.mark.parametrize("kind", ["numerical", "categorical"])
+@pytest.mark.parametrize("numerical_method", ["ple", "none"])
+def test_fit_with_a_column_observed_only_in_the_validation_split(model_class, kind, numerical_method, tmp_path):
+    features, targets = _data(model_class, kind)
+    model_config = (
+        FTTransformerConfig(d_model=8, n_heads=2, n_layers=1, transformer_dim_feedforward=16)
+        if model_class is FTTransformerRegressor
+        else MLPConfig(layer_sizes=[8])
+    )
+    model = model_class(
+        model_config=model_config,
+        preprocessing_config=PreprocessingConfig(numerical_method=numerical_method, output_dim=7),
+        trainer_config=TrainerConfig(max_epochs=1, batch_size=16, checkpoint_path=str(tmp_path)),
+        random_state=_SEED,
+    )
+    family: dict[str, Any] = {"family": "normal"} if model_class is MLPLSS else {}
+
+    with pytest.warns(DataWarning, match="no observed value in the training partition.*'sparse'"):
+        model.fit(features, targets, **family, **_FIT)
+
+    # The scenario under test: the only observed value is in the validation partition.
+    validation_features = getattr(model._data_module, "X_val", None)
+    assert isinstance(validation_features, pd.DataFrame)
+    assert validation_features["sparse"].notna().sum() == 1
+    predictions = np.asarray(model.predict(features))
+    assert len(predictions) == _N_ROWS
+    assert np.isfinite(predictions.astype(float)).all()

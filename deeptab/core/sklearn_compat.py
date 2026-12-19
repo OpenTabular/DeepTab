@@ -41,7 +41,9 @@ def ensure_dataframe(X: Any, context: str = "fit") -> pd.DataFrame:
       columns) and issue a :class:`~deeptab.core.exceptions.DataWarning`. Validation
       and prediction inputs keep their NaN values so the imputer fitted on the
       training data fills them; a single-row prediction with a missing value would
-      otherwise count as an all-NaN column.
+      otherwise count as an all-NaN column. A column that is entirely NaN only in
+      the training partition of an automatic validation split is filled later, by
+      :meth:`~deeptab.data.datamodule.TabularDataModule.preprocess_data`.
 
     Parameters
     ----------
@@ -116,11 +118,10 @@ def ensure_dataframe(X: Any, context: str = "fit") -> pd.DataFrame:
     # them with a constant here rather than leaving it to PreTab's own imputer, which
     # cannot compute a mean/median from zero observed values and simply drops the
     # column instead.
-    all_nan_cols = [c for c in df.columns if bool(df[c].isna().all())] if context == "fit" else []
+    all_nan_cols: list[Any] = []
+    if context == "fit":
+        df, all_nan_cols = fill_unobserved_columns(df)
     if all_nan_cols:
-        df = df.copy()
-        for c in all_nan_cols:
-            df[c] = 0 if pd.api.types.is_numeric_dtype(df[c]) else "missing"
         warn_data(
             f"The following column(s) are entirely NaN and were imputed with a "
             f"constant: {[str(c) for c in all_nan_cols]}. Consider dropping them before calling fit().",
@@ -128,6 +129,37 @@ def ensure_dataframe(X: Any, context: str = "fit") -> pd.DataFrame:
         )
 
     return df
+
+
+def fill_unobserved_columns(df: pd.DataFrame) -> tuple[pd.DataFrame, list[Any]]:
+    """Fill the columns of *df* that hold no observed value with a constant.
+
+    PreTab's imputer cannot compute a statistic from zero observed values. It
+    drops such a column from its output but still reports it as a feature, so
+    the network is built for a column the data never contains. The data a
+    preprocessor is fitted on must therefore have no such column.
+
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        The data a preprocessor is about to be fitted on.
+
+    Returns
+    -------
+    df : pandas.DataFrame
+        *df* itself when every column has an observed value. Otherwise a copy
+        in which each unobserved numeric column is ``0`` and each other
+        unobserved column is the category ``"missing"``.
+    filled : list
+        Labels of the columns that were filled.
+    """
+    filled = [column for column in df.columns if bool(df[column].isna().all())]
+    if not filled:
+        return df, filled
+    df = df.copy()
+    for column in filled:
+        df[column] = 0 if pd.api.types.is_numeric_dtype(df[column]) else "missing"
+    return df, filled
 
 
 def set_input_feature_attributes(estimator: Any, X: pd.DataFrame) -> None:

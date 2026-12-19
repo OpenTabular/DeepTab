@@ -9,8 +9,9 @@ import torch
 from sklearn.model_selection import train_test_split
 from torch.utils.data import DataLoader, WeightedRandomSampler
 
-from deeptab.core.exceptions import column_count_error, multi_output_regression_error
+from deeptab.core.exceptions import column_count_error, multi_output_regression_error, warn_data
 from deeptab.core.preprocessing import fit_preprocessor
+from deeptab.core.sklearn_compat import fill_unobserved_columns
 from deeptab.data.dataset import TabularDataset
 from deeptab.data.schema import FeatureSchema
 
@@ -269,6 +270,11 @@ class TabularDataModule(pl.LightningDataModule):
         Notes
         -----
         The preprocessor is fitted only on the resulting training partition.
+        A column without a single observed value in that partition is filled
+        with a constant there (``0`` for a numeric column, the category
+        ``"missing"`` otherwise) and reported with a
+        :class:`~deeptab.core.exceptions.DataWarning`; its values in the
+        validation partition are kept.
         This method records data and feature metadata but does not create
         datasets; call ``setup("fit")`` afterward.
         """
@@ -333,6 +339,21 @@ class TabularDataModule(pl.LightningDataModule):
         self.X_val = self._align_input_columns(self.X_val)
 
         if fit_preprocessing:
+            # The preprocessor is fitted on the training partition. A column can
+            # hold observed values in the data passed to fit() and none in that
+            # partition, when all of them fell into the validation split. Fill
+            # it like a column that is empty everywhere: PreTab would drop it
+            # from the transformed data while still reporting it as a feature.
+            if isinstance(self.X_train, pd.DataFrame):
+                self.X_train, unobserved = fill_unobserved_columns(self.X_train)
+                if unobserved:
+                    warn_data(
+                        f"The following column(s) have no observed value in the training partition and "
+                        f"were imputed with a constant there: {[str(c) for c in unobserved]}. Their observed "
+                        f"values all fell into the validation partition. Consider dropping these columns "
+                        f"or passing X_val explicitly."
+                    )
+
             # Classification labels are passed through untouched; only a
             # regression target matrix needs reducing to a single column.
             preprocessing_target = _preprocessing_target(self.y_train) if self.regression else self.y_train
