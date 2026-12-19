@@ -156,7 +156,19 @@ def sparsemoid(tensor):
     return (0.5 * tensor + 0.5).clamp_(0, 1)
 
 
-class RMSNorm(nn.Module):
+class _NormalizationLayer(nn.Module):
+    """Base class of DeepTab's normalization layers.
+
+    ``TrainerConfig(no_weight_decay_for_bias_and_norm=True)`` exempts the
+    parameters of normalization layers from weight decay. The optimizer setup
+    recognizes these layers by the ``_is_normalization_layer`` marker, as it
+    recognizes PyTorch's own normalization layers by type.
+    """
+
+    _is_normalization_layer = True
+
+
+class RMSNorm(_NormalizationLayer):
     """Root Mean Square normalization layer.
 
     Attributes:
@@ -176,7 +188,7 @@ class RMSNorm(nn.Module):
         return output
 
 
-class LayerNorm(nn.Module):
+class LayerNorm(_NormalizationLayer):
     """Layer normalization layer.
 
     Attributes:
@@ -200,7 +212,7 @@ class LayerNorm(nn.Module):
         return output
 
 
-class BatchNorm(nn.Module):
+class BatchNorm(_NormalizationLayer):
     """Normalize the last feature dimension over all preceding dimensions.
 
     Attributes:
@@ -237,7 +249,7 @@ class BatchNorm(nn.Module):
         return output
 
 
-class InstanceNorm(nn.Module):
+class InstanceNorm(_NormalizationLayer):
     """Normalize each sample and feature over its sequence positions.
 
     Sequence tensors use feature-last layout. Two-dimensional tensors are
@@ -268,7 +280,7 @@ class InstanceNorm(nn.Module):
         return output
 
 
-class GroupNorm(nn.Module):
+class GroupNorm(_NormalizationLayer):
     """Group normalization for feature-last sequences or channel-first images.
 
     Attributes:
@@ -292,7 +304,7 @@ class GroupNorm(nn.Module):
         return output if x.ndim == 4 else output.movedim(1, -1)
 
 
-class LearnableLayerScaling(nn.Module):
+class LearnableLayerScaling(_NormalizationLayer):
     """Learnable Layer Scaling (LLS) normalization layer.
 
     Attributes:

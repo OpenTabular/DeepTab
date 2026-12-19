@@ -252,6 +252,41 @@ class TestBuildParameterGroups:
         ids = [id(p) for p in all_params]
         assert len(ids) == len(set(ids)), "Duplicate parameters found"
 
+    @pytest.mark.parametrize(
+        "norm", ["RMSNorm", "LayerNorm", "BatchNorm", "InstanceNorm", "GroupNorm", "LearnableLayerScaling"]
+    )
+    def test_deeptab_normalization_layers_are_exempt(self, norm):
+        """Every norm an architecture can select by name is a normalization layer here."""
+        from types import SimpleNamespace
+
+        from deeptab.nn.normalization import get_normalization_layer
+
+        layer = get_normalization_layer(SimpleNamespace(norm=norm, d_model=8, layer_norm_eps=1e-5))
+        assert layer is not None
+        linear = nn.Linear(4, 8, bias=False)
+        groups = build_parameter_groups(
+            nn.Sequential(linear, layer), weight_decay=1e-2, no_weight_decay_for_bias_and_norm=True
+        )
+        assert [id(p) for p in groups[0]["params"]] == [id(linear.weight)]
+        assert {id(p) for p in groups[1]["params"]} == {id(p) for p in layer.parameters()}
+
+    @pytest.mark.parametrize(
+        "layer",
+        [nn.RMSNorm(8), nn.BatchNorm3d(8), nn.InstanceNorm1d(8, affine=True), nn.GroupNorm(2, 8)],
+        ids=["RMSNorm", "BatchNorm3d", "InstanceNorm1d", "GroupNorm"],
+    )
+    def test_torch_normalization_layers_are_exempt(self, layer):
+        groups = build_parameter_groups(layer, weight_decay=1e-2, no_weight_decay_for_bias_and_norm=True)
+        assert groups[0]["params"] == []
+        assert {id(p) for p in groups[1]["params"]} == {id(p) for p in layer.parameters()}
+
+    def test_normalization_layers_decay_when_the_exemption_is_off(self):
+        from deeptab.nn.blocks.common import RMSNorm
+
+        layer = RMSNorm(8)
+        groups = build_parameter_groups(layer, weight_decay=1e-2, no_weight_decay_for_bias_and_norm=False)
+        assert groups == [{"params": [layer.weight], "weight_decay": 1e-2}]
+
 
 # ---------------------------------------------------------------------------
 # AD_weight_decay: a per-parameter _no_weight_decay marker was ignored unless
@@ -349,6 +384,36 @@ class TestBuildOptimizer:
 class TestParameterGroupingViaTrainerConfig:
     """Verify that TrainerConfig.no_weight_decay_for_bias_and_norm is forwarded
     all the way from the config into the optimizer parameter groups."""
+
+    def test_fitted_estimator_exempts_its_deeptab_norm_layers(self):
+        """Mambular normalizes with DeepTab's RMSNorm; its scale must not decay."""
+        import numpy as np
+
+        from deeptab.configs import MambularConfig, TrainerConfig
+        from deeptab.models import MambularRegressor
+
+        features = np.random.default_rng(0).standard_normal((48, 2))
+        trainer = TrainerConfig(
+            max_epochs=1,
+            batch_size=16,
+            optimizer_type="AdamW",
+            weight_decay=0.1,
+            no_weight_decay_for_bias_and_norm=True,
+        )
+        model = MambularRegressor(
+            model_config=MambularConfig(d_model=16, n_layers=1, d_state=8), trainer_config=trainer, random_state=0
+        )
+        model.fit(features, features[:, 0], accelerator="cpu", enable_progress_bar=False, logger=False)
+
+        assert model._trainer is not None
+        network = model._task_model
+        assert isinstance(network, nn.Module)
+        decay = {
+            id(p): group["weight_decay"] for group in model._trainer.optimizers[0].param_groups for p in group["params"]
+        }
+        norms = [m for m in network.modules() if getattr(m, "_is_normalization_layer", False)]
+        assert norms
+        assert all(decay[id(p)] == 0.0 for norm in norms for p in norm.parameters())
 
     def test_trainer_config_field_exists(self):
         from deeptab.configs import TrainerConfig

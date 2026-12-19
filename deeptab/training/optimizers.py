@@ -324,6 +324,29 @@ def normalize_optimizer_kwargs(optimizer_args: dict[str, Any] | None) -> dict[st
     return normalized
 
 
+# PyTorch normalization layers whose affine scale and shift parameters the
+# bias/norm exemption covers. DeepTab's own normalization layers live in the nn
+# layer, which this module does not import; they carry an
+# ``_is_normalization_layer`` marker instead.
+_TORCH_NORMALIZATION_TYPES: tuple[type[nn.Module], ...] = (
+    nn.LayerNorm,
+    nn.RMSNorm,
+    nn.GroupNorm,
+    nn.BatchNorm1d,
+    nn.BatchNorm2d,
+    nn.BatchNorm3d,
+    nn.SyncBatchNorm,
+    nn.InstanceNorm1d,
+    nn.InstanceNorm2d,
+    nn.InstanceNorm3d,
+)
+
+
+def _is_normalization_layer(module: nn.Module) -> bool:
+    """Return whether *module* is a normalization layer, PyTorch's or DeepTab's."""
+    return isinstance(module, _TORCH_NORMALIZATION_TYPES) or getattr(module, "_is_normalization_layer", False) is True
+
+
 def build_parameter_groups(
     module: nn.Module,
     *,
@@ -352,10 +375,14 @@ def build_parameter_groups(
     weight_decay : float
         Weight decay coefficient applied to the *decay* group.
     no_weight_decay_for_bias_and_norm : bool, default=True
-        When ``True``, bias parameters and parameters of
-        :class:`~torch.nn.LayerNorm`, :class:`~torch.nn.BatchNorm1d`,
-        :class:`~torch.nn.BatchNorm2d`, and :class:`~torch.nn.GroupNorm`
+        When ``True``, bias parameters and the parameters of normalization
         layers are placed in a second group with ``weight_decay=0.0``.
+        Normalization layers are PyTorch's :class:`~torch.nn.LayerNorm`,
+        :class:`~torch.nn.RMSNorm`, :class:`~torch.nn.GroupNorm`, batch and
+        instance norms, and DeepTab's own normalization layers (``RMSNorm``,
+        ``LayerNorm``, ``BatchNorm``, ``InstanceNorm``, ``GroupNorm`` and
+        ``LearnableLayerScaling`` in ``deeptab.nn.blocks.common``), which mark
+        themselves with ``_is_normalization_layer = True``.
         When ``False``, a single group containing all parameters is returned.
 
     Returns
@@ -396,7 +423,6 @@ def build_parameter_groups(
     """
     decay_params: list[nn.Parameter] = []
     no_decay_params: list[nn.Parameter] = []
-    no_decay_types = (nn.LayerNorm, nn.BatchNorm1d, nn.BatchNorm2d, nn.GroupNorm)
 
     seen: set[int] = set()
     for mod in module.modules():
@@ -410,7 +436,7 @@ def build_parameter_groups(
             # below, which only applies when explicitly requested.
             is_marked_no_decay = getattr(param, "_no_weight_decay", False)
             is_bias_or_norm = no_weight_decay_for_bias_and_norm and (
-                isinstance(mod, no_decay_types) or param_name.endswith("bias")
+                _is_normalization_layer(mod) or param_name.endswith("bias")
             )
             if is_marked_no_decay or is_bias_or_norm:
                 no_decay_params.append(param)
