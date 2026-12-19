@@ -16,7 +16,7 @@ import torch
 from lightning.pytorch.callbacks import Callback, EarlyStopping, ModelCheckpoint, ModelSummary
 
 from deeptab.configs import TrainerConfig
-from deeptab.core.exceptions import DataError, invalid_data_error, unsupported_param_error
+from deeptab.core.exceptions import DataError, UnsupportedParamError, invalid_data_error, unsupported_param_error
 from deeptab.core.preprocessing import build_preprocessor
 from deeptab.core.sklearn_compat import ensure_dataframe, set_input_feature_attributes, validate_input_features
 from deeptab.training import pretrain_embeddings
@@ -387,6 +387,14 @@ class _FitMixin:
         sampler = getattr(previous, "sampler", None)
         if sampler is not None and not isinstance(sampler, bool | str):
             raise unsupported_param_error("sample_weight", "continuation without rebuild=True")
+        if getattr(previous, "sample_weight_not_restored", False):
+            # A loaded model has no weights to reject: the artifact does not
+            # store them. Without this check it would sample uniformly.
+            raise UnsupportedParamError(
+                "This model was saved after a fit with sample_weight. Per-row weights are not stored in "
+                "the artifact, so continuation without rebuild=True cannot keep them.\n"
+                "Fix: fit with rebuild=True, passing sample_weight for the new rows if needed."
+            )
         loader_options = dict(getattr(previous, "dataloader_kwargs", {}))
         loader_options.update(dataloader_kwargs or {})
         from deeptab.core.default_factories import DefaultDataModuleFactory

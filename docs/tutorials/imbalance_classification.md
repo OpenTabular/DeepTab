@@ -593,8 +593,9 @@ experiments with your own framework, you do not need this at all.
 
 Persist the fitted estimator as a single artifact. The recommended extension is
 `.deeptab`; the bundle carries the weights, fitted preprocessor, feature schema,
-and the configured loss, so a reloaded model predicts identically with no
-re-fitting.
+the configured loss, and the sampling mode, so a reloaded model predicts
+identically with no re-fitting and keeps balanced sampling when training
+continues with `rebuild=False`.
 
 ```python
 # Save (the .deeptab extension is the recommended convention)

@@ -195,6 +195,12 @@ class _SerializationMixin:
             # Artifacts written before it was stored sample uniformly.
             sampler=bundle.get("sampler"),
         )
+        # Per-row sampling weights are not stored. A model saved after a fit
+        # that used them rejects fit(rebuild=False), as it does in memory. The
+        # data-module interface is minimal, so this is an optional attribute,
+        # read with getattr() like the sampler itself.
+        data_module: Any = obj._data_module
+        data_module.sample_weight_not_restored = bool(bundle.get("sampled_with_row_weights", False))
         obj._data_module.num_feature_info = bundle["feature_info"]["num"]
         obj._data_module.cat_feature_info = bundle["feature_info"]["cat"]
         obj._data_module.embedding_feature_info = bundle["feature_info"]["emb"]

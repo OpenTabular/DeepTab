@@ -491,7 +491,10 @@ def test_balanced_sampling_uses_new_labels(tmp_path):
 
 def test_loaded_classifier_continues_with_balanced_sampling(tmp_path):
     features = np.random.default_rng(17).normal(size=(48, 3)).astype(np.float32)
-    labels = (features[:, 0] > 0).astype(int)
+    # Imbalanced labels with another class ratio in the continuation, so the
+    # weights of the saved fit and of the continued fit differ.
+    labels = (features[:, 0] > 0.6).astype(int)
+    new_labels = (features[:, 1] > -0.4).astype(int)
     model = MLPClassifier(
         model_config=MLPConfig(layer_sizes=[8]),
         trainer_config=TrainerConfig(max_epochs=1, checkpoint_path=str(tmp_path)),
@@ -506,17 +509,19 @@ def test_loaded_classifier_continues_with_balanced_sampling(tmp_path):
     capture = _ContinuationCapture()
     loaded.fit(
         features[:32],
-        1 - labels[:32],
+        new_labels[:32],
         X_val=features[32:],
-        y_val=1 - labels[32:],
+        y_val=new_labels[32:],
         rebuild=False,
         callbacks=[capture],
         **options,
     )
     loader = capture.datamodule.train_dataloader()
     assert isinstance(loader.sampler, WeightedRandomSampler)
-    counts = np.bincount(1 - labels[:32])
-    np.testing.assert_allclose(loader.sampler.weights.numpy(), 1 / counts[1 - labels[:32]])
+    weights = loader.sampler.weights.numpy()
+    np.testing.assert_allclose(weights, 1 / np.bincount(new_labels[:32])[new_labels[:32]])
+    # The weights follow the new labels, not those of the saved fit.
+    assert not np.allclose(weights, 1 / np.bincount(labels[:32])[labels[:32]])
 
     # The continued model saves the mode again.
     loaded.save(path)
@@ -525,7 +530,7 @@ def test_loaded_classifier_continues_with_balanced_sampling(tmp_path):
 
 @pytest.mark.parametrize("sample_weight", [None, np.arange(1, 33)], ids=["uniform", "row-weights"])
 def test_artifact_stores_no_row_sampling_weights(tmp_path, sample_weight):
-    """Row weights describe one training set; the artifact stores the sampling mode only."""
+    """Row weights describe one training set; the artifact records their use, not the weights."""
     features = np.random.default_rng(17).normal(size=(48, 3)).astype(np.float32)
     labels = (features[:, 0] > 0).astype(int)
     model = MLPClassifier(
@@ -539,8 +544,43 @@ def test_artifact_stores_no_row_sampling_weights(tmp_path, sample_weight):
     )
     path = str(tmp_path / "model.deeptab")
     model.save(path)
-    assert torch.load(path, weights_only=False)["sampler"] is None
+    bundle = torch.load(path, weights_only=False)
+    assert bundle["sampler"] is None
+    assert bundle["sampled_with_row_weights"] is (sample_weight is not None)
     assert getattr(MLPClassifier.load(path)._data_module, "sampler", None) is None
+
+
+def test_loaded_classifier_fitted_with_row_weights_rejects_continuation(tmp_path):
+    """Without the weights a loaded model cannot continue; it must not switch to uniform sampling."""
+    features = np.random.default_rng(17).normal(size=(48, 3)).astype(np.float32)
+    labels = (features[:, 0] > 0).astype(int)
+    model = MLPClassifier(
+        model_config=MLPConfig(layer_sizes=[8]),
+        trainer_config=TrainerConfig(max_epochs=1, checkpoint_path=str(tmp_path)),
+        random_state=17,
+    )
+    options: dict[str, Any] = {"accelerator": "cpu", "logger": False, "enable_progress_bar": False}
+    data: dict[str, Any] = {"X_val": features[32:], "y_val": labels[32:]}
+    model.fit(features[:32], labels[:32], sample_weight=np.arange(1, 33), **data, **options)
+    path = str(tmp_path / "model.deeptab")
+    model.save(path)
+
+    # The fitted model rejects the continuation, and so does the loaded one.
+    with pytest.raises(UnsupportedParamError, match="sample_weight"):
+        model.fit(features[:32], labels[:32], rebuild=False, **data, **options)
+    loaded = MLPClassifier.load(path)
+    with pytest.raises(UnsupportedParamError, match="saved after a fit with sample_weight"):
+        loaded.fit(features[:32], labels[:32], rebuild=False, **data, **options)
+
+    # Saving the loaded model again keeps the record.
+    second_path = str(tmp_path / "again.deeptab")
+    loaded.save(second_path)
+    with pytest.raises(UnsupportedParamError, match="saved after a fit with sample_weight"):
+        MLPClassifier.load(second_path).fit(features[:32], labels[:32], rebuild=False, **data, **options)
+
+    # A rebuild trains a new network without row weights, which can continue.
+    loaded.fit(features[:32], labels[:32], rebuild=True, **data, **options)
+    loaded.fit(features[:32], labels[:32], rebuild=False, **data, **options)
 
 
 def test_artifact_without_a_sampling_mode_loads(tmp_path):
