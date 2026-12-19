@@ -391,6 +391,8 @@ class SklearnBaseClassifier(ClassifierMixin, SklearnBase):
             weighting, and does not satisfy sklearn's removed/repeated-row
             equivalence contract.
         **trainer_kwargs : Additional keyword arguments for PyTorch Lightning's Trainer class.
+            With ``enable_checkpointing=False`` no checkpoint is written and the estimator keeps
+            the weights of the last epoch instead of the best one.
 
 
         Returns

@@ -224,6 +224,8 @@ class SklearnBaseRegressor(RegressorMixin, SklearnBase):
             pretrained model instead of discarding it. Pass ``True``/``False``
             explicitly to override that behavior either way.
         **trainer_kwargs : Additional keyword arguments for PyTorch Lightning's Trainer class.
+            With ``enable_checkpointing=False`` no checkpoint is written and the estimator keeps
+            the weights of the last epoch instead of the best one.
 
 
         Returns

@@ -60,11 +60,22 @@ def _build_trainer_callbacks(builtin_callbacks: list[Callback], trainer_kwargs: 
     summaries with Lightning's ``enable_model_summary=False`` or supplied a
     summary callback of their own. Lightning only skips its *default* summary
     for that flag, so an explicitly added one would otherwise always print.
+
+    The built-in ``ModelCheckpoint`` is left out when the caller disabled
+    checkpointing with Lightning's ``enable_checkpointing=False``, or with
+    another value Lightning reads as false, such as ``0``. Lightning rejects
+    that flag together with any checkpoint callback, so the built-in one
+    would make every such fit fail. A checkpoint callback the caller supplied
+    is kept, and Lightning reports the contradiction.
     """
     user_callbacks = trainer_kwargs.pop("callbacks", None) or []
     if isinstance(user_callbacks, Callback):
         user_callbacks = [user_callbacks]
     callbacks = list(builtin_callbacks)
+    # None is Lightning's "not set", which enables checkpointing.
+    enable_checkpointing = trainer_kwargs.get("enable_checkpointing")
+    if enable_checkpointing is not None and not enable_checkpointing:
+        callbacks = [callback for callback in callbacks if not isinstance(callback, ModelCheckpoint)]
     enable_model_summary = trainer_kwargs.get("enable_model_summary")
     if (enable_model_summary is None or enable_model_summary) and not any(
         isinstance(callback, ModelSummary) for callback in user_callbacks
@@ -656,7 +667,10 @@ class _FitMixin:
         sampler : {"balanced", True}, array-like, or None, optional
             Weighted-sampling specification.
         **trainer_kwargs
-            Additional keyword arguments forwarded to ``pl.Trainer``.
+            Additional keyword arguments forwarded to ``pl.Trainer``. With
+            ``enable_checkpointing=False`` no checkpoint is written and the
+            estimator keeps the weights of the last epoch instead of the
+            best one.
 
         Returns
         -------
