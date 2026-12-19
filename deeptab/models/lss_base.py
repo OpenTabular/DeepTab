@@ -392,6 +392,8 @@ class SklearnBaseLSS(SklearnBase):
         dataloader_kwargs : dict or None, default=None
             Extra PyTorch DataLoader keyword arguments. ``None`` adds none.
         **trainer_kwargs : Additional keyword arguments for PyTorch Lightning's Trainer class.
+            With ``enable_checkpointing=False`` no checkpoint is written and the estimator
+            keeps the weights of the last epoch instead of the best one.
 
 
         Returns

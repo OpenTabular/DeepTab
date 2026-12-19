@@ -546,6 +546,13 @@ model.fit(
 )
 ```
 
+`enable_checkpointing=False` turns off the best-model checkpoint. Nothing is
+written to `checkpoint_path`, and the estimator keeps the weights of the last
+epoch instead of the best one. Early stopping still applies: when it ends the
+run, the last epoch lies `patience` epochs after the best one. Use the option
+when the checkpoint directory must stay untouched, for example on a read-only
+file system.
+
 ---
 
 ## Hyperparameter Search and Final Fitting
