@@ -537,11 +537,19 @@ class TestPreprocessingConfigValidation:
         with pytest.raises(InvalidParamError, match="not a known preprocessing method"):
             PreprocessingConfig(feature_preprocessing={"age": "splines"})
 
-    def test_feature_preprocessing_non_string_key_raises(self):
+    @pytest.mark.parametrize("key", [1.5, True, ("age", 0), None], ids=["float", "bool", "tuple", "none"])
+    def test_feature_preprocessing_key_of_another_type_raises(self, key):
         from deeptab.configs import PreprocessingConfig
 
         with pytest.raises(InvalidParamError, match="column name"):
-            PreprocessingConfig(feature_preprocessing={0: "ple"})  # type: ignore[arg-type]
+            PreprocessingConfig(feature_preprocessing={key: "ple"})  # type: ignore[dict-item]
+
+    def test_feature_preprocessing_integer_keys_name_integer_column_labels(self):
+        from deeptab.configs import PreprocessingConfig
+
+        overrides: dict[Any, str] = {0: "ple", np.int64(2): "none", "age": "quantile"}
+        cfg = PreprocessingConfig(feature_preprocessing=overrides)
+        assert cfg.to_preprocessor_kwargs()["feature_preprocessing"] == {0: "ple", 2: "none", "age": "quantile"}
 
     def test_feature_preprocessing_valid_mapping(self):
         from deeptab.configs import PreprocessingConfig
