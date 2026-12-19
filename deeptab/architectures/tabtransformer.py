@@ -57,8 +57,8 @@ class TabTransformer(BaseModel):
     num_norm : nn.LayerNorm
         Normalization of the numerical inputs, across the inputs of one row.
     scalar_numerical_passthrough : torch.Tensor
-        Boolean buffer, present only when the model has exactly one numerical
-        input. See Notes.
+        Scalar buffer holding ``1.0`` or ``0.0``, present only when the model
+        has exactly one numerical input. See Notes.
 
     Notes
     -----
@@ -69,9 +69,13 @@ class TabTransformer(BaseModel):
     therefore applies only the scale and shift of ``num_norm`` to it.
 
     ``scalar_numerical_passthrough`` records that choice in the weights.
-    Weights saved before the buffer existed belong to a model that was trained
-    with the feature removed; loading them sets the buffer to ``False`` and
-    the model computes what it was trained to compute.
+    Weights of a whole model saved before the buffer existed belong to a model
+    that was trained with the feature removed; loading them sets the buffer to
+    ``0.0`` and the model computes what it was trained to compute. Loading a
+    part of a model, such as pretrained embeddings with ``strict=False``,
+    leaves the buffer as it is. The buffer is a float so that callbacks which
+    average the buffers of a model, such as Lightning's ``WeightAveraging``,
+    can process it.
     """
 
     def __init__(
@@ -121,7 +125,7 @@ class TabTransformer(BaseModel):
         # to its bias and the feature would never reach the head. The buffer is
         # saved with the weights, so weights from before it existed stay apart.
         if num_input_dim == 1:
-            self.register_buffer("scalar_numerical_passthrough", torch.tensor(True))
+            self.register_buffer("scalar_numerical_passthrough", torch.ones(()))
 
         self.tabular_head = MLPhead(
             input_dim=mlp_input_dim,
@@ -141,11 +145,15 @@ class TabTransformer(BaseModel):
 
         Such weights have no entry for the buffer. They were trained with the
         single numerical input normalized to a constant, so the buffer is set
-        to ``False`` for them and the model keeps computing that.
+        to ``0.0`` for them and the model keeps computing that. They are
+        recognized by the weights of ``num_norm``: a state dict without them
+        holds only a part of a model and says nothing about the numerical
+        path, so the buffer keeps its value.
         """
         key = f"{prefix}scalar_numerical_passthrough"
-        if hasattr(self, "scalar_numerical_passthrough") and key not in state_dict:
-            state_dict[key] = torch.tensor(False)
+        saved_before_the_buffer = key not in state_dict and f"{prefix}num_norm.weight" in state_dict
+        if hasattr(self, "scalar_numerical_passthrough") and saved_before_the_buffer:
+            state_dict[key] = torch.zeros(())
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     def forward(self, *data):

@@ -102,6 +102,7 @@ def test_weights_saved_without_the_flag_keep_the_feature_normalized_away():
     assert not result.missing_keys
     assert not result.unexpected_keys
     assert not bool(getattr(model, _FLAG))
+    assert _FLAG not in old_weights  # the caller's dict is left as it was
     predictions = _predict(model, numerical, categorical)
     torch.testing.assert_close(predictions, _predict(model, [numerical[0] + 3.0], categorical))
     # Saving such a model again keeps it apart from models trained with the feature.
@@ -120,3 +121,55 @@ def test_weights_saved_with_the_flag_round_trip():
 
     assert bool(getattr(restored, _FLAG))
     torch.testing.assert_close(_predict(restored, numerical, categorical), _predict(model, numerical, categorical))
+
+
+def test_model_without_numerical_inputs_has_no_flag():
+    model = _model([])
+    _, categorical = _batch([])
+
+    assert not hasattr(model, _FLAG)
+    assert _predict(model, [], categorical).shape == (_ROWS, 1)
+
+
+@pytest.mark.parametrize("part", ["embeddings", "own-embeddings", "encoder", "nothing"])
+def test_loading_a_part_of_a_model_keeps_the_numerical_path(part):
+    """A partial state dict says nothing about the numerical path, so it must not switch it off."""
+    model = _model([1], seed=3)
+    donor = _model([1], seed=4)
+    numerical, categorical = _batch([1])
+    if part == "embeddings":
+        model.load_embedding_state_dict(donor.get_embedding_state_dict())
+    elif part == "own-embeddings":
+        model.load_embedding_state_dict(model.get_embedding_state_dict())
+    elif part == "encoder":
+        weights = {name: value for name, value in donor.state_dict().items() if name.startswith("encoder.")}
+        assert weights
+        model.load_state_dict(weights, strict=False)
+    else:
+        model.load_state_dict({}, strict=False)
+
+    assert bool(getattr(model, _FLAG))
+    predictions = _predict(model, numerical, categorical)
+    assert not torch.allclose(predictions, _predict(model, [numerical[0] + 3.0], categorical))
+
+
+@pytest.mark.parametrize("averaging", ["swa", "ema"])
+@pytest.mark.parametrize("passthrough", [True, False])
+def test_flag_survives_weight_averaging_with_buffers(averaging, passthrough):
+    """Averaging callbacks process every buffer; the flag must come out of that unchanged."""
+    from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
+
+    model = _model([1], seed=3)
+    if not passthrough:
+        model.load_state_dict({name: value for name, value in model.state_dict().items() if _FLAG not in name})
+    multi_avg_fn = get_ema_multi_avg_fn(0.9) if averaging == "ema" else None
+    averaged = AveragedModel(model, multi_avg_fn=multi_avg_fn, use_buffers=True)
+
+    for _ in range(3):
+        averaged.update_parameters(model)
+
+    assert bool(getattr(averaged.module, _FLAG)) is passthrough
+    numerical, categorical = _batch([1])
+    torch.testing.assert_close(
+        _predict(averaged.module.eval(), numerical, categorical), _predict(model, numerical, categorical)
+    )
