@@ -897,9 +897,12 @@ class EmbeddingLayer(nn.Module):
         Raises
         ------
         ValueError
-            If a feature was preprocessed with a method that bins or expands
-            it: ``"ple"``, ``"one-hot"``, ``"polynomial"``, ``"splines"``,
-            ``"sigmoid"`` or ``"rbf"``.
+            If the preprocessing description of a feature contains one of the
+            terms ``"ple"``, ``"one-hot"``, ``"polynomial"``, ``"splines"``,
+            ``"sigmoid"`` or ``"rbf"``. Of the methods a
+            ``PreprocessingConfig`` accepts, the numerical methods ``"ple"``,
+            ``"polynomial"``, ``"sigmoid"`` and ``"rbf"`` have such a
+            description.
         """
         # List of incompatible preprocessing terms for PLR embedding
         incompatible_terms = ["ple", "one-hot", "polynomial", "splines", "sigmoid", "rbf"]
