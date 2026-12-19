@@ -141,8 +141,23 @@ def set_input_feature_attributes(estimator: Any, X: pd.DataFrame) -> None:
         delattr(estimator, "feature_names_in_")
 
 
-def validate_input_features(estimator: Any, X: Any) -> pd.DataFrame:
+def validate_input_features(estimator: Any, X: Any, context: str = "predict") -> pd.DataFrame:
     """Validate prediction input against fitted feature count and names.
+
+    Parameters
+    ----------
+    estimator : estimator
+        An estimator with the input attributes that ``fit()`` sets.
+    X : array-like or pandas.DataFrame
+        The input to coerce and check.
+    context : str, default="predict"
+        Name of the method that received *X*; it appears in the message for
+        an empty table.
+
+    Returns
+    -------
+    pandas.DataFrame
+        *X* as a DataFrame with the dtypes the preprocessor accepts.
 
     Raises
     ------
@@ -151,7 +166,7 @@ def validate_input_features(estimator: Any, X: Any) -> pd.DataFrame:
     ColumnNameError
         If column names differ from what was seen during fit.
     """
-    X_df = ensure_dataframe(X, context="predict")
+    X_df = ensure_dataframe(X, context=context)
 
     expected_n_features = getattr(estimator, "n_features_in_", None)
     if expected_n_features is not None and X_df.shape[1] != expected_n_features:

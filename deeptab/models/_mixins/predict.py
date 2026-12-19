@@ -229,7 +229,7 @@ class _PredictMixin:
 
         # Coerce and check X as predict() does, so both accept the same input
         # and reject the same column mismatches.
-        X = validate_input_features(self, X)
+        X = validate_input_features(self, X, context="encode")
         encoded_dataset = self._data_module.preprocess_new_data(X, embeddings)
         data_loader = DataLoader(encoded_dataset, batch_size=batch_size, shuffle=False)
 

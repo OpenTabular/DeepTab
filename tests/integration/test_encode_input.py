@@ -8,7 +8,13 @@ import pytest
 import torch
 
 from deeptab.configs import FTTransformerConfig, TrainerConfig
-from deeptab.core.exceptions import ColumnCountError, ColumnDtypeError, ColumnNameError, DuplicateColumnsError
+from deeptab.core.exceptions import (
+    ColumnCountError,
+    ColumnDtypeError,
+    ColumnNameError,
+    DuplicateColumnsError,
+    EmptyDataError,
+)
 from deeptab.models import FTTransformerClassifier, FTTransformerLSS, FTTransformerRegressor
 
 pytestmark = pytest.mark.integration
@@ -98,6 +104,43 @@ def test_encode_rejects_the_columns_predict_rejects(model_class, change, error, 
         model.predict(changed)
     with pytest.raises(error):
         model.encode(changed)
+
+
+@pytest.mark.parametrize(
+    ("change", "error", "message"),
+    [
+        (lambda frame: frame.iloc[:0], EmptyDataError, r"passed to encode\(\) is empty"),
+        (lambda frame: frame["a"].to_numpy(), ValueError, "Expected 2D array, got 1D array"),
+    ],
+    ids=["no-rows", "one-dimensional"],
+)
+def test_encode_rejects_input_without_rows_or_columns(change, error, message, tmp_path):
+    features, _ = _frames("category")
+    model = _fitted(FTTransformerRegressor, features, tmp_path)
+    changed = change(features.iloc[:8])
+
+    with pytest.raises(error):
+        model.predict(changed)
+    with pytest.raises(error, match=message):
+        model.encode(changed)
+
+
+def test_encode_on_a_model_that_was_only_built(tmp_path):
+    """build_model() sets the input schema, so encode() checks its input before any training."""
+    features, _ = _frames("category")
+    targets = np.random.default_rng(1).normal(size=len(features))
+    model = FTTransformerRegressor(
+        model_config=FTTransformerConfig(d_model=8, n_heads=2, n_layers=1, transformer_dim_feedforward=16),
+        trainer_config=TrainerConfig(max_epochs=1, batch_size=32, checkpoint_path=str(tmp_path)),
+        random_state=0,
+    )
+    model.build_model(features, targets)
+
+    tokens = model.encode(features.iloc[:8])
+
+    assert tokens.shape == (8, 2, 8)
+    with pytest.raises(ColumnCountError):
+        model.encode(features.iloc[:8].assign(extra=1.0))
 
 
 def test_encode_accepts_an_array_for_a_model_fitted_on_an_array(tmp_path):
