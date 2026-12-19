@@ -22,6 +22,8 @@ class _SearchConfig:
 class _SearchEstimator(_HyperparameterMixin):
     def __init__(self, losses, *, baseline=-2.0, random_state=17, build_failures=()):
         self.config = _SearchConfig()
+        self.model_config = self.preprocessing_config = self.trainer_config = None
+        self._config_kwargs: dict[str, Any] = {}
         self.random_state = random_state
         self.losses = losses
         self.baseline = baseline
@@ -179,6 +181,113 @@ def test_public_search_refits_and_predicts_without_another_fit(monkeypatch, tmp_
     assert np.isfinite(predictions).all()
     if task == "lss":
         assert model.family_name == "normal"
+
+
+def _config_snapshot(config):
+    """Field values of a config, with activation modules compared by type."""
+    import dataclasses
+
+    return {
+        f.name: type(value) if isinstance(value, torch.nn.Module) else value
+        for f in dataclasses.fields(config)
+        for value in [getattr(config, f.name)]
+    }
+
+
+@pytest.mark.parametrize("construction", ["no_configs", "trainer_config_only", "model_config"])
+def test_tuned_configuration_is_reported_by_get_params_and_clone(monkeypatch, tmp_path, construction):
+    """get_params() and clone() describe the model the search fitted, not the pre-search defaults."""
+    from sklearn.base import clone
+    from skopt.space import Categorical, Integer, Real
+
+    import deeptab.models._mixins.hpo as hpo_module
+    from deeptab.configs import MLPConfig, TrainerConfig
+    from deeptab.models import MLPRegressor
+
+    def first_trial(objective, space, **options):
+        # A deterministic stand-in for gp_minimize: one trial at a non-default point.
+        trial = []
+        for dimension in space:
+            if isinstance(dimension, Categorical):
+                trial.append(dimension.categories[-1])
+            elif isinstance(dimension, (Integer, Real)):
+                trial.append(dimension.high)
+        objective(trial)
+        return SimpleNamespace(x=trial)
+
+    monkeypatch.setattr(hpo_module, "gp_minimize", first_trial)
+    constructor = {
+        "no_configs": {},
+        "trainer_config_only": {"trainer_config": TrainerConfig(max_epochs=1, batch_size=16)},
+        "model_config": {"model_config": MLPConfig()},
+    }[construction]
+    model = MLPRegressor(random_state=0, **constructor)
+    features = np.random.default_rng(0).normal(size=(40, 3)).astype(np.float32)
+    model.optimize_hparams(
+        features,
+        features[:, 0],
+        time=1,
+        max_epochs=1,
+        accelerator="cpu",
+        logger=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+        default_root_dir=str(tmp_path),
+    )
+    tuned = _config_snapshot(model.config)
+    assert tuned != _config_snapshot(MLPConfig()), "the fake trial must move the config off its defaults"
+
+    params = model.get_params()
+    reported = (
+        {name: params[name] for name in tuned if name in params}
+        if construction == "no_configs"
+        else {name: params[f"model_config__{name}"] for name in tuned}
+    )
+    assert reported["dropout"] == model.config.dropout
+    assert reported["d_model"] == model.config.d_model
+    assert _config_snapshot(clone(model).config) == tuned
+
+
+@pytest.mark.parametrize("flat_dropout", [None, 0.5])
+def test_tuned_configuration_is_reported_after_an_earlier_search_failed(monkeypatch, tmp_path, flat_dropout):
+    """A search that fails leaves its fixed values on the config; the next search still reports them."""
+    from sklearn.base import clone
+    from skopt.space import Categorical
+
+    import deeptab.models._mixins.hpo as hpo_module
+    from deeptab.models import MLPRegressor
+
+    def first_trial(objective, space, **options):
+        trial = [d.categories[0] if isinstance(d, Categorical) else d.low for d in space]
+        objective(trial)
+        return SimpleNamespace(x=trial)
+
+    monkeypatch.setattr(hpo_module, "gp_minimize", first_trial)
+    model = MLPRegressor(random_state=0)
+    if flat_dropout is not None:
+        model.set_params(dropout=flat_dropout)
+    features = np.random.default_rng(0).normal(size=(40, 3)).astype(np.float32)
+    options: dict[str, Any] = {
+        "time": 1,
+        "max_epochs": 1,
+        "fixed_params": {"dropout": 0.33, "use_glu": True},
+        "accelerator": "cpu",
+        "logger": False,
+        "enable_progress_bar": False,
+        "enable_model_summary": False,
+        "default_root_dir": str(tmp_path),
+    }
+    with pytest.raises(ValueError, match="inconsistent numbers of samples"):
+        model.optimize_hparams(features, features[:-1, 0], **options)
+
+    model.optimize_hparams(features, features[:, 0], **options)
+
+    assert model.config.dropout == 0.33
+    assert model.config.use_glu is True
+    params = model.get_params()
+    assert params["dropout"] == 0.33
+    assert params["use_glu"] is True
+    assert _config_snapshot(clone(model).config) == _config_snapshot(model.config)
 
 
 @pytest.mark.parametrize("task", ["regression", "classification", "lss"])

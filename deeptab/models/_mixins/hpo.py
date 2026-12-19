@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import fields
 from sys import float_info
 from typing import TYPE_CHECKING, Any, cast
 
@@ -35,6 +36,10 @@ class _HyperparameterMixin:
     # ---------------------------------------------------------------------------
     if TYPE_CHECKING:
         config: Any
+        model_config: Any
+        preprocessing_config: Any
+        trainer_config: Any
+        _config_kwargs: dict[str, Any]
         _trainer: Any
         _task_model: TaskModel | None
         _data_module: TabularDataModule | None
@@ -101,7 +106,9 @@ class _HyperparameterMixin:
         -------
         best_hparams : list
             Best successful trial's hyperparameters. The estimator is rebuilt
-            and fitted with these settings before this method returns.
+            and fitted with these settings before this method returns, and
+            ``get_params()`` and ``clone()`` report them, together with the
+            values ``fixed_params`` set.
 
         Raises
         ------
@@ -227,7 +234,58 @@ class _HyperparameterMixin:
             raise RuntimeError("No hyperparameter trial completed successfully")
 
         _apply_hyperparams(best_hparams)
+        self._expose_tuned_config()
         self.fit(X, y, max_epochs=max_epochs, rebuild=True, **base_fit_kwargs)
 
         print("Best hyperparameters found:", best_hparams)
         return best_hparams
+
+    def _expose_tuned_config(self) -> None:
+        """Report the configuration the search wrote onto ``config`` as estimator parameters.
+
+        The search writes its fixed and winning values onto ``self.config``,
+        which ``fit()`` builds from, while ``get_params()`` and ``clone()``
+        read ``model_config`` or, for an estimator constructed without
+        configs, its flat parameter overrides. Both are updated here, as
+        ``set_params`` would update them.
+
+        An estimator constructed without configs starts from the default
+        config of its class, so its flat overrides are the fields that differ
+        from those defaults. Comparing with the defaults, not with the config
+        as it was when this search started, also reports values that an
+        earlier search wrote before it failed.
+        """
+        uses_configs = any(
+            config is not None for config in (self.model_config, self.preprocessing_config, self.trainer_config)
+        )
+        if uses_configs:
+            if self.model_config is None:
+                # As with set_params(model_config__...): expose the default
+                # config fit() builds from as model_config.
+                self.model_config = self.config
+            if hasattr(self.model_config, "get_params"):
+                self._config_kwargs = self.model_config.get_params(deep=False)
+            return
+        defaults = _config_values(type(self.config)())
+        self._config_kwargs.update(
+            {
+                name: value
+                for name, value in _config_values(self.config).items()
+                if name in self._config_kwargs or name not in defaults or not _same_value(value, defaults[name])
+            }
+        )
+
+
+def _config_values(config: Any) -> dict[str, Any]:
+    """Return a dataclass config's field values without copying them."""
+    return {field.name: getattr(config, field.name) for field in fields(config)}
+
+
+def _same_value(value: Any, default: Any) -> bool:
+    """Return whether a config field holds its default value."""
+    if value is default:
+        return True
+    try:
+        return bool(value == default)
+    except Exception:
+        return False

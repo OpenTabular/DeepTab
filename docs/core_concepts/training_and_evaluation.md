@@ -555,7 +555,9 @@ then rebuilds and fits the best successful configuration before returning.
 You can call `predict()` immediately; another `fit()` is optional retraining,
 not a requirement for using the tuned model. Budget for up to `time + 2` fits.
 The final fit retains the supplied validation split, task-specific options,
-and LSS family, but does not retain a trial's pruning threshold.
+and LSS family, but does not retain a trial's pruning threshold. The tuned
+values, including those `fixed_params` set, become estimator parameters:
+`get_params()` reports them and `clone()` builds the same configuration.
 
 Failed trials are never eligible to win. Model-construction errors, training
 errors, and nonfinite validation losses count as failures; all-failed searches
