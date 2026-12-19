@@ -271,8 +271,8 @@ class TabularDataModule(pl.LightningDataModule):
         -----
         The preprocessor is fitted only on the resulting training partition.
         A column without a single observed value in that partition is filled
-        with a constant there (``0`` for a numeric column, the category
-        ``"missing"`` otherwise) and reported with a
+        with a constant there (``0`` in the column's own dtype for a numeric
+        column, the category ``"missing"`` otherwise) and reported with a
         :class:`~deeptab.core.exceptions.DataWarning`; its values in the
         validation partition are kept.
         This method records data and feature metadata but does not create
@@ -335,18 +335,19 @@ class TabularDataModule(pl.LightningDataModule):
                 self.embeddings_train = None
                 self.embeddings_val = None
 
+        if fit_preprocessing:
+            # The preprocessor is fitted on the training partition. A column can
+            # hold observed values in the data passed to fit() and none in that
+            # partition, when all of them fell into the validation split. PreTab
+            # would drop it from the transformed data while still reporting it
+            # as a feature, so it is filled first. This happens before the
+            # columns are aligned, so the warning names the caller's labels.
+            self.X_train = fill_unobserved_training_columns(self.X_train)
+
         self.X_train = self._align_input_columns(self.X_train)
         self.X_val = self._align_input_columns(self.X_val)
 
         if fit_preprocessing:
-            # The preprocessor is fitted on the training partition. A column can
-            # hold observed values in the data passed to fit() and none in that
-            # partition, when all of them fell into the validation split. Fill
-            # it like a column that is empty everywhere: PreTab would drop it
-            # from the transformed data while still reporting it as a feature.
-            if isinstance(self.X_train, pd.DataFrame):
-                self.X_train = fill_unobserved_training_columns(self.X_train)
-
             # Classification labels are passed through untouched; only a
             # regression target matrix needs reducing to a single column.
             preprocessing_target = _preprocessing_target(self.y_train) if self.regression else self.y_train

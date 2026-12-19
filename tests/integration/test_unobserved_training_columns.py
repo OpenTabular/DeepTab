@@ -55,13 +55,42 @@ def test_fit_with_a_column_observed_only_in_the_validation_split(model_class, ki
     )
     family: dict[str, Any] = {"family": "normal"} if model_class is MLPLSS else {}
 
-    with pytest.warns(DataWarning, match="no observed value in the training partition.*'sparse'"):
+    with pytest.warns(DataWarning, match="no observed value in the training partition.*'sparse'") as caught:
         model.fit(features, targets, **family, **_FIT)
 
     # The scenario under test: the only observed value is in the validation partition.
     validation_features = getattr(model._data_module, "X_val", None)
     assert isinstance(validation_features, pd.DataFrame)
     assert validation_features["sparse"].notna().sum() == 1
+    # The column has the feature type it has for every other split.
+    numerical_features = getattr(model._data_module, "num_feature_info", {})
+    categorical_features = getattr(model._data_module, "cat_feature_info", {})
+    assert "sparse" in (numerical_features if kind == "numerical" else categorical_features)
+    # The warning is attributed to the line that called fit(), in every estimator family.
+    partition_warnings = [warning for warning in caught if "training partition" in str(warning.message)]
+    assert [warning.filename for warning in partition_warnings] == [__file__]
     predictions = np.asarray(model.predict(features))
     assert len(predictions) == _N_ROWS
     assert np.isfinite(predictions.astype(float)).all()
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_per_column_numerical_method_applies_for_every_split(seed, tmp_path):
+    """Whether the split leaves the column unobserved in training must not change its feature type."""
+    rng = np.random.default_rng(0)
+    targets = rng.normal(size=_N_ROWS)
+    # The only observed value is in the validation partition for _SEED and in training otherwise.
+    _, validation_rows = train_test_split(np.arange(_N_ROWS), test_size=0.2, random_state=_SEED)
+    features = pd.DataFrame({"a": rng.normal(size=_N_ROWS), "sparse": np.nan})
+    features.loc[validation_rows[0], "sparse"] = 3.5
+    model = MLPRegressor(
+        model_config=MLPConfig(layer_sizes=[8]),
+        preprocessing_config=PreprocessingConfig(feature_preprocessing={"sparse": "standardization"}, output_dim=7),
+        trainer_config=TrainerConfig(max_epochs=1, batch_size=16, checkpoint_path=str(tmp_path)),
+        random_state=seed,
+    )
+
+    model.fit(features, targets, **_FIT)
+
+    assert "sparse" in getattr(model._data_module, "num_feature_info", {})
+    assert np.isfinite(np.asarray(model.predict(features), dtype=float)).all()

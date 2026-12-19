@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 from sklearn.model_selection import train_test_split
 
+from deeptab.configs import PreprocessingConfig
 from deeptab.core.exceptions import DataWarning
 from deeptab.core.preprocessing import build_preprocessor
 from deeptab.core.sklearn_compat import fill_unobserved_columns
@@ -34,10 +35,13 @@ def _frame(kind: str, observed_row: int) -> pd.DataFrame:
     return frame
 
 
-def _datamodule() -> TabularDataModule:
-    """Return a data module with the preprocessor a default estimator builds."""
+def _datamodule(preprocessing_config: PreprocessingConfig | None = None) -> TabularDataModule:
+    """Return a data module with the preprocessor an estimator builds from *preprocessing_config*."""
     return TabularDataModule(
-        preprocessor=build_preprocessor(None, task="regression"), batch_size=16, shuffle=False, regression=True
+        preprocessor=build_preprocessor(preprocessing_config, task="regression"),
+        batch_size=16,
+        shuffle=False,
+        regression=True,
     )
 
 
@@ -78,6 +82,27 @@ class TestFillUnobservedColumns:
         assert filled == [1]
         assert (result[1] == 0).all()
 
+    @pytest.mark.parametrize("dtype", ["float64", "float32", "Float64", "Int64"])
+    def test_keep_dtype_fills_a_numeric_column_in_its_own_dtype(self, dtype):
+        frame = pd.DataFrame({"number": pd.Series([None, None, None], dtype=dtype)})
+        result, filled = fill_unobserved_columns(frame, keep_dtype=True)
+        assert filled == ["number"]
+        assert result["number"].dtype == frame["number"].dtype
+        assert (result["number"] == 0).all()
+
+    def test_numeric_column_becomes_integer_without_keep_dtype(self):
+        """The fill for a column that is empty in all the data passed to fit() is unchanged."""
+        frame = pd.DataFrame({"number": [np.nan, np.nan, np.nan]})
+        result, _ = fill_unobserved_columns(frame)
+        assert pd.api.types.is_integer_dtype(result["number"].dtype)
+
+    def test_duplicate_labels_are_filled_by_position(self):
+        frame = pd.DataFrame(np.array([[1.0, np.nan], [2.0, np.nan]]), columns=pd.Index(["a", "a"]))
+        result, filled = fill_unobserved_columns(frame)
+        assert filled == ["a"]
+        assert result.iloc[:, 0].tolist() == [1.0, 2.0]
+        assert result.iloc[:, 1].tolist() == [0, 0]
+
 
 class TestTrainingPartitionWithoutObservedValues:
     @pytest.mark.parametrize("kind", ["numerical", "categorical"])
@@ -90,11 +115,16 @@ class TestTrainingPartitionWithoutObservedValues:
             datamodule.preprocess_data(frame, targets, random_state=_SEED)
 
         fill = 0 if kind == "numerical" else "missing"
-        assert bool((_partition(datamodule, "X_train")["sparse"] == fill).all())
+        training_column = _partition(datamodule, "X_train")["sparse"]
+        assert bool((training_column == fill).all())
         # The validation partition keeps what was observed.
         assert _partition(datamodule, "X_val")["sparse"].notna().sum() == 1
-        # Every reported feature is present in the data the model is trained on.
+        # The column keeps its dtype and with it the feature type it has for
+        # every other split: an integer fill would make a float column categorical.
         numerical, categorical, _ = datamodule.preprocessor.get_feature_info(verbose=False)
+        assert training_column.dtype == frame["sparse"].dtype
+        assert "sparse" in (numerical if kind == "numerical" else categorical)
+        # Every reported feature is present in the data the model is trained on.
         reported = set(numerical) | set(categorical)
         assert reported == {"a", "sparse"}
         datamodule.setup("fit")
@@ -117,6 +147,41 @@ class TestTrainingPartitionWithoutObservedValues:
             datamodule.preprocess_data(frame, targets, random_state=_SEED)
 
         assert _partition(datamodule, "X_train")["sparse"].notna().sum() == 1
+
+    def test_filled_numerical_column_accepts_a_numerical_method(self):
+        """A per-column numerical method applies whichever rows the split takes."""
+        frame = _frame("numerical", _validation_row())
+        targets = np.random.default_rng(1).normal(size=_N_ROWS)
+        datamodule = _datamodule(PreprocessingConfig(feature_preprocessing={"sparse": "standardization"}))
+
+        with pytest.warns(DataWarning, match="no observed value in the training partition"):
+            datamodule.preprocess_data(frame, targets, random_state=_SEED)
+
+        numerical, _, _ = datamodule.preprocessor.get_feature_info(verbose=False)
+        assert "sparse" in numerical
+
+    def test_warning_names_the_label_the_caller_gave(self):
+        """Non-string labels are replaced by positions for PreTab; the warning shows the original."""
+        frame = _frame("numerical", _validation_row()).set_axis([7, 5], axis=1)
+        targets = np.random.default_rng(1).normal(size=_N_ROWS)
+        datamodule = _datamodule()
+
+        with pytest.warns(DataWarning, match=r"no observed value in the training partition.*\['5'\]"):
+            datamodule.preprocess_data(frame, targets, random_state=_SEED)
+
+    def test_array_column_observed_only_in_the_validation_partition_is_filled(self):
+        values = _frame("numerical", _validation_row()).to_numpy()
+        targets = np.random.default_rng(1).normal(size=_N_ROWS)
+        datamodule = _datamodule()
+
+        with pytest.warns(DataWarning, match=r"no observed value in the training partition.*\['1'\]"):
+            datamodule.preprocess_data(values, targets, random_state=_SEED)
+
+        assert not np.isnan(values[:, 0]).any()
+        assert np.isnan(values[:, 1]).sum() == _N_ROWS - 1  # the caller's array is not modified
+        assert bool((np.asarray(datamodule.X_train)[:, 1] == 0).all())
+        numerical, categorical, _ = datamodule.preprocessor.get_feature_info(verbose=False)
+        assert len(numerical) + len(categorical) == 2
 
     def test_fitted_preprocessing_is_reused_without_filling(self):
         """With fit_preprocessing=False the fitted imputer fills the column, as in validation data."""
