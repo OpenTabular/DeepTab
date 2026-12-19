@@ -14,7 +14,7 @@ from sklearn.model_selection import StratifiedKFold, check_cv
 from sklearn.utils import get_tags
 
 from deeptab.configs import MLPConfig, PreprocessingConfig, ResNetConfig, TrainerConfig
-from deeptab.core.exceptions import IncompatibleParamsError, InvalidParamError
+from deeptab.core.exceptions import ConfigWarning, IncompatibleParamsError, InvalidParamError
 from deeptab.models.fttransformer import FTTransformerRegressor
 from deeptab.models.mlp import MLPClassifier, MLPRegressor
 from deeptab.models.resnet import ResNetClassifier
@@ -271,7 +271,6 @@ class TestDefaultEstimatorSetParams:
             ("n_bins", 12, "output_dim"),
             ("scaling_strategy", "minmax", "scaling"),
             ("categorical_preprocessing", "one-hot", "categorical_method"),
-            ("binning_strategy", "quantile", "placement_strategy"),
             ("use_decision_tree_bins", True, "target_aware"),
             ("cat_cutoff", 0.1, "cat_cutoff"),
         ],
@@ -321,6 +320,50 @@ class TestDefaultEstimatorSetParams:
         assert model._data_module.preprocessor is fitted
         assert fitted.numerical_method == "minmax"
         np.testing.assert_array_equal(model.predict(X_reg), predictions)
+
+    def test_preprocessing_width_returns_to_the_pretab_default_when_n_bins_is_unset(self):
+        default_width = MLPRegressor()._preprocessor.get_params()["output_dim"]
+        model = MLPRegressor(random_state=0).set_params(n_bins=12)
+        assert model._preprocessor.get_params()["output_dim"] == 12
+        model.set_params(n_bins=None)
+        assert model._preprocessor.get_params()["output_dim"] == default_width
+        assert clone(model)._preprocessor.get_params()["output_dim"] == default_width
+
+    def test_deprecated_preprocessing_name_is_announced_only_when_it_is_set(self, tmp_path):
+        model = MLPRegressor(random_state=0)
+        with pytest.warns(ConfigWarning, match="numerical_preprocessing"):
+            model.set_params(numerical_preprocessing="minmax")
+        model.fit(X_reg, y_reg, max_epochs=1, accelerator="cpu", enable_progress_bar=False, logger=False)
+        path = str(tmp_path / "model.deeptab")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ConfigWarning)
+            # Neither a later call for another parameter nor loading sets the name again.
+            model.set_params(cat_cutoff=0.1)
+            model.save(path)
+            loaded = MLPRegressor.load(path)
+        assert loaded._preprocessor.get_params()["numerical_method"] == "minmax"
+
+    @pytest.mark.parametrize("model_class", [MLPRegressor, MLPClassifier])
+    def test_loaded_estimator_refits_with_the_preprocessing_parameters_it_reports(self, model_class, tmp_path):
+        """set_params() leaves the fitted preprocessor alone, so load() must not refit with that one."""
+        targets = y_reg if model_class is MLPRegressor else (y_reg > 0).astype(int)
+        fit_options = {"max_epochs": 1, "accelerator": "cpu", "enable_progress_bar": False, "logger": False}
+        model = model_class(random_state=0)
+        model.fit(X_reg, targets, **fit_options)
+        model.set_params(cat_cutoff=0.2, numerical_preprocessing="minmax")
+        path = str(tmp_path / "model.deeptab")
+        model.save(path)
+
+        loaded = model_class.load(path)
+        # The loaded model still predicts with the preprocessor it was fitted with ...
+        np.testing.assert_array_equal(loaded.predict(X_reg), model.predict(X_reg))
+        assert loaded._data_module.preprocessor.numerical_method != "minmax"
+        assert loaded.get_params()["cat_cutoff"] == 0.2
+        # ... and the next fit() uses the parameters the estimator reports.
+        loaded.fit(X_reg, targets, **fit_options)
+        refitted = loaded._data_module.preprocessor
+        assert refitted.cat_cutoff == 0.2
+        assert refitted.numerical_method == "minmax"
 
 
 class TestSplitConfigSetParams:

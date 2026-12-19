@@ -929,6 +929,7 @@ class SklearnBaseLSS(SklearnBase):
         accelerator, devices, _ = resolve_inference_accelerator(device)
         obj = bundle["_class"].__new__(bundle["_class"])
         restore_base_state(obj, bundle)
+        obj._restore_flat_preprocessor()
         obj.distributional_kwargs_ = deepcopy(bundle.get("distributional_kwargs", {}))
         if bundle["family"] in {"categorical", "dirichlet"}:
             obj.distributional_kwargs_.setdefault("num_classes", bundle["num_classes"])

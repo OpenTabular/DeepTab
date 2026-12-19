@@ -178,6 +178,7 @@ class _SerializationMixin:
         accelerator, devices, _ = resolve_inference_accelerator(device)
         obj = bundle["_class"].__new__(bundle["_class"])
         restore_base_state(obj, bundle)
+        obj._restore_flat_preprocessor()
 
         # load() bypasses __init__, so factories are not yet set.
         # Initialise them to production defaults before using them.

@@ -14,6 +14,7 @@ from sklearn.utils.multiclass import check_classification_targets
 from deeptab.configs.core import BaseModelConfig, PreprocessingConfig, TrainerConfig
 from deeptab.core.default_factories import DefaultDataModuleFactory, DefaultTaskModelFactory
 from deeptab.core.exceptions import (
+    ConfigWarning,
     DataError,
     column_count_error,
     column_name_error,
@@ -545,6 +546,7 @@ class SklearnBase(
                     observability_config=parameters.get(
                         "observability_config", getattr(self, "_observability_config", None)
                     ),
+                    announce=set(preprocessor_params),
                 ),
             )
 
@@ -571,7 +573,9 @@ class SklearnBase(
 
         return self
 
-    def _build_flat_preprocessor(self, preprocessor_kwargs: dict, *, random_state, observability_config):
+    def _build_flat_preprocessor(
+        self, preprocessor_kwargs: dict, *, random_state, observability_config, announce: set[str] | None = None
+    ):
         """Build the preprocessor that flat preprocessing parameters describe.
 
         Like a default-constructed estimator's, it starts from PreTab's
@@ -580,6 +584,19 @@ class SklearnBase(
         renamed, such as ``numerical_preprocessing`` or ``n_bins``; they are
         translated as the deprecated ``PreprocessingConfig`` fields of the same
         name.
+
+        Parameters
+        ----------
+        preprocessor_kwargs : dict
+            All flat preprocessing parameters of the estimator.
+        random_state : int or None
+            Seed of the preprocessor.
+        observability_config : ObservabilityConfig or None
+            Source of the preprocessor's verbosity.
+        announce : set of str or None, default=None
+            The names being set now. The notices ``PreprocessingConfig`` emits
+            for v1 names are shown only if one of them is among these, so a
+            name set earlier is not announced again by every later call.
 
         Raises
         ------
@@ -599,11 +616,29 @@ class SklearnBase(
                 warnings.filterwarnings(
                     "ignore", message="PreprocessingConfig: 'output_dim' was not set", category=FutureWarning
                 )
+                if not (announce and announce.intersection(renamed)):
+                    warnings.simplefilter("ignore", ConfigWarning)
                 translated = PreprocessingConfig(**renamed).to_preprocessor_kwargs()
-            if "n_bins" not in renamed and "n_knots" not in renamed:
+            if renamed.get("n_bins") is None and renamed.get("n_knots") is None:
                 translated.pop("output_dim", None)
         preprocessor.set_params(**{**translated, **{k: v for k, v in preprocessor_kwargs.items() if k in accepted}})
         return preprocessor
+
+    def _restore_flat_preprocessor(self) -> None:
+        """Make ``_preprocessor`` the one the flat preprocessing parameters describe.
+
+        ``load()`` restores the fitted preprocessor of the saved model. For an
+        estimator without a ``preprocessing_config`` that is not necessarily
+        what its parameters describe, because ``set_params()`` prepares a new
+        preprocessor and leaves the fitted one untouched. The next ``fit()``
+        must use the parameters ``get_params()`` reports.
+        """
+        if self.preprocessing_config is None:
+            self._preprocessor = self._build_flat_preprocessor(
+                self._preprocessor_kwargs,
+                random_state=self.random_state,
+                observability_config=getattr(self, "_observability_config", None),
+            )
 
     def _set_config_param(self, name, value):
         """Assign a config parameter and update the state ``fit()`` reads from it.
