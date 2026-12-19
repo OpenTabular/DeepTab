@@ -6,6 +6,7 @@
 
 import dataclasses
 import dataclasses as _dc
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -31,7 +32,7 @@ from deeptab.configs import (
     TabulaRNNConfig,
     TrainerConfig,
 )
-from deeptab.core.exceptions import InvalidParamError
+from deeptab.core.exceptions import ConfigWarning, InvalidParamError
 
 
 class TestTrainerConfig:
@@ -242,6 +243,78 @@ class TestPreprocessingConfig:
         cfg.set_params(output_dim=0)
         with pytest.raises(InvalidParamError, match="output_dim"):
             cfg.to_preprocessor_kwargs()
+
+
+class TestPreprocessingScaling:
+    """``scaling`` accepts exactly the scalers PreTab applies, checked at construction."""
+
+    @pytest.mark.parametrize("field", ["scaling", "scaling_strategy"])
+    @pytest.mark.parametrize("value", ["robust", "quantile", "ple", "bogus"])
+    def test_values_pretab_cannot_scale_with_are_rejected_at_construction(self, field, value):
+        with pytest.raises(InvalidParamError, match=rf"{field} = '{value}' is invalid"):
+            PreprocessingConfig(**{field: value}, output_dim=4)
+
+    def test_set_params_scaling_is_validated_on_use(self):
+        cfg = PreprocessingConfig(output_dim=4)
+        cfg.set_params(scaling="robust")
+        with pytest.raises(InvalidParamError, match="scaling"):
+            cfg.to_preprocessor_kwargs()
+
+    @pytest.mark.parametrize(
+        "value",
+        ["standardization", "minmax", "none", "Standardization", "min-max", "zscore", "std", "passthrough"],
+    )
+    def test_accepted_values_fit_through_pretab(self, value):
+        from deeptab.core.preprocessing import build_preprocessor
+
+        cfg = PreprocessingConfig(numerical_method="ple", scaling=value, output_dim=4)
+        assert cfg.to_preprocessor_kwargs()["scaling"] == value
+        X = pd.DataFrame({"a": np.linspace(0.0, 10.0, 40)})
+        build_preprocessor(cfg, task="regression").fit(X, np.linspace(0.0, 1.0, 40))
+
+    def test_alias_table_matches_pretab(self):
+        from pretab.compose.registry import NUMERICAL_ALIASES
+
+        from deeptab.configs.core import _SCALING_ALIASES, _VALID_SCALING
+
+        assert {alias: name for alias, name in NUMERICAL_ALIASES.items() if name in _VALID_SCALING} == (
+            _SCALING_ALIASES
+        )
+
+    @pytest.mark.parametrize("method", ["none", "passthrough"])
+    @pytest.mark.parametrize("scaling", ["standardization", "minmax"])
+    def test_scaler_with_numerical_method_none_warns(self, method, scaling):
+        with pytest.warns(ConfigWarning, match=rf"scaling='{scaling}' has no effect with numerical_method='{method}'"):
+            PreprocessingConfig(numerical_method=method, scaling=scaling, output_dim=4)
+
+    def test_scaler_used_by_a_per_column_method_does_not_warn(self):
+        """A per-column method other than "none" still runs the scaler for its column."""
+        from pretab.preprocessor import Preprocessor
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ConfigWarning)
+            config = PreprocessingConfig(
+                numerical_method="none", scaling="minmax", feature_preprocessing={"amount": "ple"}, output_dim=4
+            )
+        rng = np.random.default_rng(0)
+        frame = pd.DataFrame({"amount": rng.normal(size=60), "raw": rng.normal(size=60)})
+        preprocessor = Preprocessor(**config.to_preprocessor_kwargs(), task="regression")
+        preprocessor.fit(frame, rng.normal(size=60))
+        steps = {name: info["preprocessing"] for name, info in preprocessor.get_feature_info(verbose=False)[0].items()}
+        assert "minmax" in steps["amount"]
+        assert "minmax" not in steps["raw"]
+
+    def test_scaler_with_only_none_per_column_methods_still_warns(self):
+        with pytest.warns(ConfigWarning, match="has no effect"):
+            PreprocessingConfig(
+                numerical_method="none", scaling="minmax", feature_preprocessing={"amount": "none"}, output_dim=4
+            )
+
+    @pytest.mark.parametrize("scaling", [None, "none"])
+    def test_numerical_method_none_without_a_scaler_does_not_warn(self, scaling):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ConfigWarning)
+            PreprocessingConfig(numerical_method="none", scaling=scaling, output_dim=4)
 
 
 N = 120
