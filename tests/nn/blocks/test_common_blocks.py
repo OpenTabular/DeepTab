@@ -798,7 +798,7 @@ class TestConvRNN:
 
     @pytest.mark.parametrize("dilation", [1, 2, 3])
     def test_dilated_convolution_reads_only_earlier_positions(self, dilation):
-        """A position depends on itself and earlier feature tokens, whatever the dilation."""
+        """The convolution in front of a recurrent layer reads no later token, whatever the dilation."""
         torch.manual_seed(0)
         rnn = ConvRNN(_convrnn_cfg(dilation=dilation)).eval()
         inputs = torch.randn(B, S, 8)

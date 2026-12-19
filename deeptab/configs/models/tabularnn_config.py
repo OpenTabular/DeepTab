@@ -39,7 +39,8 @@ class TabulaRNNConfig(BaseModelConfig):
     dilation : int, default=1
         Dilation factor for the convolution. Each convolution is padded by
         ``dilation * (d_conv - 1)``, so the number of feature tokens is kept
-        and a token reads only itself and earlier tokens.
+        and the convolution reads, for each token, only that token and
+        earlier ones.
     conv_bias : bool, default=True
         Whether to use bias in the convolutional layers.
     head_layer_sizes : list, default=[]

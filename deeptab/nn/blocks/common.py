@@ -1912,8 +1912,8 @@ class ConvRNN(nn.Module):
 
         # A dilated kernel spans dilation * (d_conv - 1) + 1 positions. Padding by
         # dilation * (d_conv - 1) and cropping to the input length in forward()
-        # keeps the sequence length for every dilation, and each position reads
-        # only itself and earlier ones.
+        # keeps the sequence length for every dilation, and the convolution
+        # reads, for each position, only that position and earlier ones.
         conv_padding = self.dilation * (self.d_conv - 1)
 
         # First Conv1d layer uses input_size

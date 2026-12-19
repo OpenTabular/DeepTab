@@ -309,20 +309,24 @@ def test_tabularnn_recurrent_options_preserve_rows(model_type):
     output.square().sum().backward()
 
 
-@pytest.mark.parametrize("dilation", [2, 3])
+@pytest.mark.parametrize("dilation", [3, 5])
 def test_tabularnn_dilation_keeps_every_feature_token(dilation):
     from deeptab.architectures.tabularnn import TabulaRNN
     from deeptab.configs import TabulaRNNConfig
 
-    config = TabulaRNNConfig(d_model=8, dim_feedforward=8, n_layers=2, dilation=dilation, pooling_method="avg")
-    features = ({f"value_{index}": {"dimension": 1} for index in range(5)}, {}, {})
+    n_features = 12
+    config = TabulaRNNConfig(d_model=8, dim_feedforward=8, n_layers=1, dilation=dilation, pooling_method="avg")
+    features = ({f"value_{index}": {"dimension": 1} for index in range(n_features)}, {}, {})
     model = TabulaRNN(features, num_classes=1, config=config).eval()
-    values = [torch.randn(4, 1) for _ in range(5)]
-    output = model(values, [], [])
-    assert output.shape == (4, 1)
-    # The last feature token must still reach the prediction.
-    changed = [*values[:-1], values[-1] + 1.0]
-    assert not torch.allclose(model(changed, [], []), output)
+    values = [torch.randn(4, 1) for _ in range(n_features)]
+    assert model(values, [], []).shape == (4, 1)
+    # Every feature token must leave the recurrent block. The prediction cannot
+    # show a dropped token: a linear shortcut over the mean embedding reaches
+    # it whatever the block returns.
+    tokens = model.embedding_layer(values, [], [])
+    encoded, _ = model.rnn(tokens)
+    assert tokens.shape[1] == n_features
+    assert encoded.shape[1] == n_features
 
 
 def test_trompt_initial_prompts_are_initialized_under_nan_allocation(monkeypatch):
