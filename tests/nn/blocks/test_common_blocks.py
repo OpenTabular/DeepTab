@@ -412,6 +412,16 @@ class TestEmbeddingLayer:
         with pytest.raises(RuntimeError):
             layer([], [torch.randint(0, 5, (B,))] * 2, [])
 
+    @pytest.mark.parametrize("embedding_type", ["linear", "ndt", "plr"])
+    @pytest.mark.parametrize("numerical", [None, [], "tensors"])
+    def test_layer_built_without_numerical_features_ignores_numerical_input(self, embedding_type, numerical):
+        """TabTransformer builds such a layer and hands it the whole batch in encode() and pretraining."""
+        layer = EmbeddingLayer({}, _cat_info(2), {}, _emb_cfg(embedding_type=embedding_type))
+        if numerical == "tensors":
+            numerical = [torch.randn(B, 1)] * 3
+        out = layer(numerical, [torch.randint(0, 5, (B,))] * 2, [])
+        assert out.shape == (B, 2, 16)
+
     @pytest.mark.parametrize(
         "config_factory",
         [

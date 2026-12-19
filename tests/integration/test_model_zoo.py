@@ -19,7 +19,7 @@ from sklearn.metrics import r2_score
 from sklearn.model_selection import train_test_split
 
 from deeptab import set_seed
-from deeptab.configs import FTTransformerConfig, MLPConfig, TabMConfig
+from deeptab.configs import FTTransformerConfig, MLPConfig, PreprocessingConfig, TabMConfig, TabTransformerConfig
 from deeptab.configs.experimental.modernnca_config import ModernNCAConfig
 from deeptab.models import (
     ENODELSS,
@@ -723,6 +723,24 @@ def test_fit_predict_with_plr_embeddings_and_only_categorical_features(cls, conf
     model.fit(X_train, y_train, **FIT_KWARGS)
     preds = model.predict(X_test)
     assert preds.shape == (len(X_test),)
+
+
+def test_tabtransformer_encode_with_plr_embeddings_and_numerical_features():
+    """TabTransformer embeds no numerical feature, but encode() hands its embedding layer the whole batch."""
+    rng = np.random.default_rng(RANDOM_STATE)
+    features = pd.DataFrame(
+        {"a": rng.normal(size=80), "b": rng.normal(size=80), "city": rng.choice(["x", "y", "z"], size=80)}
+    )
+    model = TabTransformerRegressor(
+        model_config=TabTransformerConfig(d_model=8, n_heads=2, n_layers=1, embedding_type="plr"),
+        preprocessing_config=PreprocessingConfig(numerical_method="standardization"),
+    )
+    model.fit(features, rng.normal(size=80), **FIT_KWARGS)
+
+    tokens = np.asarray(model.encode(features), dtype=float)
+
+    assert tokens.shape == (80, 1, 8)
+    assert np.isfinite(tokens).all()
 
 
 def test_fit_predict_with_constant_numeric_column(regression_data):

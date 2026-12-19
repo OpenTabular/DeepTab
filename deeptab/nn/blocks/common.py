@@ -776,10 +776,11 @@ class EmbeddingLayer(nn.Module):
 
         Parameters
         ----------
-        num_features : list of torch.Tensor
+        num_features : list of torch.Tensor or None
             One tensor per numerical feature the layer was built with. A layer
-            built without numerical features takes an empty list and adds no
-            numerical tokens, whatever its ``embedding_type``.
+            built without numerical features adds no numerical tokens,
+            whatever its ``embedding_type``: it takes an empty list or
+            ``None`` and ignores numerical tensors it is given.
         cat_features : list of torch.Tensor
             One tensor per categorical feature; an empty list for a table
             without categorical features.
