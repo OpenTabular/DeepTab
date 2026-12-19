@@ -16,8 +16,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
 import torch
+from sklearn.base import clone
 
 from deeptab.configs import TrainerConfig
 from deeptab.models.base import SklearnBase
@@ -262,6 +264,63 @@ class TestParamInheritance:
         cloned = MLPLSS(trainer_config=_FAST_TRAINER)
         cloned.set_params(**params)
         assert cloned.get_params(deep=False).keys() == params.keys()
+
+    @pytest.mark.parametrize("family, task", [("normal", "regression"), ("categorical", "classification")])
+    def test_flat_preprocessing_parameters_reach_the_fitted_preprocessor(self, family, task):
+        """Without configs, preprocessing set through set_params() reaches fit(), also in a clone."""
+        features = pd.DataFrame({"a": _X[:, 0], "b": _X[:, 1]})
+        targets = (_Y > 0).astype(int) if family == "categorical" else _Y
+        model = MLPLSS(random_state=0).set_params(cat_cutoff=0.2, feature_preprocessing={"a": "minmax"})
+        copied: MLPLSS = clone(model)  # type: ignore[assignment]
+        for estimator in (model, copied):
+            estimator.fit(
+                features,
+                targets,
+                family=family,
+                max_epochs=1,
+                accelerator="cpu",
+                enable_progress_bar=False,
+                logger=False,
+            )
+            data_module = estimator._data_module
+            assert data_module is not None
+            feature_info = data_module.num_feature_info
+            assert feature_info is not None
+            fitted = getattr(data_module, "preprocessor", None)
+            assert fitted is not None
+            assert fitted.cat_cutoff == 0.2
+            # The family still decides the preprocessing task.
+            assert fitted.task == task
+            assert feature_info["a"]["dimension"] == 1
+            assert feature_info["b"]["dimension"] > 1
+
+    def test_removed_preprocessing_config_does_not_reach_the_refit_of_a_loaded_model(self, tmp_path):
+        """Only flat parameters are carried over, not what a removed config left in the fitted preprocessor."""
+        from deeptab.configs import PreprocessingConfig
+
+        def fit(estimator: MLPLSS) -> None:
+            estimator.fit(
+                _X, _Y, family="normal", max_epochs=1, accelerator="cpu", enable_progress_bar=False, logger=False
+            )
+
+        model = MLPLSS(
+            preprocessing_config=PreprocessingConfig(numerical_method="minmax", cat_cutoff=0.3, output_dim=7),
+            random_state=0,
+        )
+        fit(model)
+        model.set_params(preprocessing_config=None)
+        path = str(tmp_path / "model.deeptab")
+        model.save(path)
+
+        loaded = MLPLSS.load(path)
+        assert loaded.get_params()["preprocessing_config"] is None
+        fit(loaded)
+
+        fitted = getattr(loaded._data_module, "preprocessor", None)
+        assert fitted is not None
+        defaults = MLPLSS(random_state=0)._preprocessor.get_params(deep=False)
+        for name in ("numerical_method", "cat_cutoff", "output_dim"):
+            assert fitted.get_params(deep=False)[name] == defaults[name]
 
 
 # ---------------------------------------------------------------------------
