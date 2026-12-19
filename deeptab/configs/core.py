@@ -3,7 +3,7 @@ from __future__ import annotations
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch.nn as nn
 from sklearn.base import BaseEstimator
@@ -94,8 +94,78 @@ __all__ = [
 ]
 
 
+def _same_field_values(current: tuple, validated: tuple | None) -> bool:
+    """Return whether two snapshots of a config's field values hold the same values.
+
+    A value whose comparison fails or has no single truth value (e.g. a NumPy
+    array or a tensor) counts as changed, so it is validated again rather than
+    trusted.
+    """
+    if validated is None or len(current) != len(validated):
+        return False
+    for value, previous in zip(current, validated, strict=True):
+        if value is previous:
+            continue
+        try:
+            if not bool(value == previous):
+                return False
+        except Exception:
+            # NumPy raises ValueError for an ambiguous truth value, torch a
+            # RuntimeError; any failed comparison means "validate again".
+            return False
+    return True
+
+
+class _RevalidatedConfig:
+    """Validate fields again when they changed after the config was validated.
+
+    ``__post_init__`` validates the fields when a config is constructed, but
+    ``set_params`` (e.g. the ``trainer_config__*`` and ``model_config__*``
+    parameters of a scikit-learn search) and direct attribute assignment change
+    fields without running it. Estimators call :meth:`_revalidate_if_changed`
+    before they train with a config.
+    """
+
+    if TYPE_CHECKING:
+
+        def __post_init__(self) -> None: ...
+
+    def _validated_field_values(self) -> tuple:
+        """Return the current values of all fields, in declaration order."""
+        return tuple(getattr(self, f.name) for f in fields(self))  # type: ignore[arg-type]
+
+    def _remember_validated_fields(self) -> None:
+        """Record the field values that ``__post_init__`` just accepted."""
+        self._validated_from = self._validated_field_values()
+
+    def _revalidate_if_changed(self) -> None:
+        """Run ``__post_init__`` again if a field changed since it last succeeded.
+
+        Unchanged configs are not validated again, so their construction-time
+        warnings are not repeated. A rejected change stays unvalidated, so the
+        next call raises again.
+
+        Raises
+        ------
+        deeptab.core.exceptions.ConfigError
+            If the changed field values are invalid, as ``__post_init__`` raises
+            for them at construction.
+        """
+        validated = getattr(self, "_validated_from", None)
+        if _same_field_values(self._validated_field_values(), validated):
+            return
+        try:
+            self.__post_init__()
+        except Exception:
+            # A subclass may check further fields after the base class recorded
+            # the snapshot; keep the last accepted one.
+            self._validated_from = validated
+            raise
+        self._remember_validated_fields()
+
+
 @dataclass
-class BaseModelConfig(BaseEstimator):
+class BaseModelConfig(_RevalidatedConfig, BaseEstimator):
     """Shared architecture hyperparameters for all DeepTab models.
 
     This class contains only architectural / structural configuration.
@@ -222,6 +292,7 @@ class BaseModelConfig(BaseEstimator):
             val = getattr(self, int_field, None)
             if val is not None and val < 1:
                 raise invalid_param_error(cls_name, int_field, val, "must be >= 1")
+        self._remember_validated_fields()
 
 
 def _resolve_legacy_alias(
@@ -626,7 +697,7 @@ class PreprocessingConfig(BaseEstimator):
 
 
 @dataclass
-class TrainerConfig(BaseEstimator):
+class TrainerConfig(_RevalidatedConfig, BaseEstimator):
     """Configuration for training loop, optimizer, and runtime execution.
 
     These settings are entirely separate from model architecture.  They control
@@ -786,3 +857,4 @@ class TrainerConfig(BaseEstimator):
                 self.scheduler_frequency,
                 "must be >= 1",
             )
+        self._remember_validated_fields()

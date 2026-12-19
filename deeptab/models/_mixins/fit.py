@@ -116,6 +116,24 @@ class _FitMixin:
             self.is_fitted_ = False
         self._best_model_path = None
 
+    def _revalidate_configs(self) -> None:
+        """Validate the model and trainer configs again if their fields changed.
+
+        Config constructors validate their fields, but ``set_params`` (e.g.
+        ``trainer_config__max_epochs`` in a scikit-learn search) and attribute
+        assignment change fields without that check. Configs that are not
+        DeepTab configs are used as they are.
+
+        Raises
+        ------
+        deeptab.core.exceptions.ConfigError
+            If a changed field holds a value the config's constructor rejects.
+        """
+        for config in (self.config, self.trainer_config):
+            revalidate = getattr(config, "_revalidate_if_changed", None)
+            if callable(revalidate):
+                revalidate()
+
     def _build_model(
         self,
         X,
@@ -144,6 +162,8 @@ class _FitMixin:
         mode: str | None = None,
     ):
         """Builds the model using the provided training data."""
+        # Reject invalid config changes before the fitted model is discarded.
+        self._revalidate_configs()
         # The rebuilt network has untrained weights, so a previous fit() no
         # longer describes this estimator until it is fitted again.
         self._mark_unfitted()
@@ -678,9 +698,15 @@ class _FitMixin:
         deeptab.core.exceptions.UnsupportedParamError
             If the unsupported ``sample_weight`` keyword is supplied. Rejection
             occurs before input validation or changes to estimator state.
+        deeptab.core.exceptions.ConfigError
+            If a field of the model or trainer config was changed after
+            construction, through ``set_params`` or attribute assignment, to a
+            value its constructor rejects. Rejection occurs before changes to
+            estimator state.
         """
         if "sample_weight" in trainer_kwargs:
             raise unsupported_param_error("sample_weight", "weighted-loss fitting")
+        self._revalidate_configs()
 
         # Resolve precedence: an explicit fit() argument always wins; a TrainerConfig
         # value is used only for arguments the caller left unset. TrainerConfig's own

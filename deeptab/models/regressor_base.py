@@ -95,6 +95,13 @@ class SklearnBaseRegressor(RegressorMixin, SklearnBase):
             The built regressor. Its weights are untrained, so the estimator
             counts as unfitted (``predict()`` raises ``NotFittedError``) until
             ``fit()`` completes.
+
+        Raises
+        ------
+        deeptab.core.exceptions.ConfigError
+            If a field of the model or trainer config was changed after
+            construction to a value its constructor rejects. Rejection occurs
+            before the estimator is marked unfitted.
         """
 
         return super()._build_model(

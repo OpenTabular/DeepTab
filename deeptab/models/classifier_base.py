@@ -200,7 +200,16 @@ class SklearnBaseClassifier(ClassifierMixin, SklearnBase):
             The built classifier. Its weights are untrained, so the estimator
             counts as unfitted (``predict()`` raises ``NotFittedError``) until
             ``fit()`` completes.
+
+        Raises
+        ------
+        deeptab.core.exceptions.ConfigError
+            If a field of the model or trainer config was changed after
+            construction to a value its constructor rejects. Rejection occurs
+            before the estimator is marked unfitted.
         """
+        # Reject invalid config changes before the fitted model is discarded.
+        self._revalidate_configs()
         # Forget the previous fit before classes_ changes, so that a build that
         # fails below doesn't leave a fitted-looking estimator behind.
         self._mark_unfitted()
@@ -420,7 +429,14 @@ class SklearnBaseClassifier(ClassifierMixin, SklearnBase):
         ValueError
             If loss or sampling options are supplied while continuing an
             existing model without rebuilding it.
+        deeptab.core.exceptions.ConfigError
+            If a field of the model or trainer config was changed after
+            construction, through ``set_params`` or attribute assignment, to a
+            value its constructor rejects. Rejection occurs before changes to
+            estimator state.
         """
+        # Before the class labels below replace those of a fitted model.
+        self._revalidate_configs()
 
         effective_rebuild = rebuild if rebuild is not None else not getattr(self, "_is_pretrained", False)
         if not effective_rebuild and (

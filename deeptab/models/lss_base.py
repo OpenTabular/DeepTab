@@ -166,7 +166,16 @@ class SklearnBaseLSS(SklearnBase):
             The built distributional regressor. Its weights are untrained, so
             the estimator counts as unfitted (``predict()`` raises
             ``NotFittedError``) until ``fit()`` completes.
+
+        Raises
+        ------
+        deeptab.core.exceptions.ConfigError
+            If a field of the model or trainer config was changed after
+            construction to a value its constructor rejects. Rejection occurs
+            before the estimator is marked unfitted.
         """
+        # Reject invalid config changes before the fitted model is discarded.
+        self._revalidate_configs()
         # The rebuilt network has untrained weights, so a previous fit() no
         # longer describes this estimator until it is fitted again.
         self._mark_unfitted()
@@ -421,9 +430,15 @@ class SklearnBaseLSS(SklearnBase):
         deeptab.core.exceptions.UnsupportedParamError
             If the unsupported ``sample_weight`` keyword is supplied. Rejection
             occurs before input validation or changes to estimator state.
+        deeptab.core.exceptions.ConfigError
+            If a field of the model or trainer config was changed after
+            construction, through ``set_params`` or attribute assignment, to a
+            value its constructor rejects. Rejection occurs before changes to
+            estimator state.
         """
         if "sample_weight" in trainer_kwargs:
             raise unsupported_param_error("sample_weight", "weighted-loss fitting")
+        self._revalidate_configs()
 
         # Resolve precedence: an explicit fit() argument always wins; a TrainerConfig
         # value is used only for arguments the caller left unset. TrainerConfig's own
