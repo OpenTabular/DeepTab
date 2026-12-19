@@ -158,7 +158,9 @@ All other optimizer-specific arguments go in `optimizer_kwargs`.
 Setting `no_weight_decay_for_bias_and_norm=True` splits model parameters into
 two groups: one with `weight_decay` as configured and one (biases and
 normalisation weights) with `weight_decay=0`. This is the recommended practice
-for transformer-style architectures.
+for transformer-style architectures. Normalisation weights include those of
+DeepTab's own normalisation layers, which architectures select through the
+config's `norm` field, such as the `RMSNorm` that Mambular uses below.
 
 ```python
 trainer_wd = TrainerConfig(

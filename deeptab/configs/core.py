@@ -694,8 +694,10 @@ class TrainerConfig(BaseEstimator):
         trainer's positive integer ``check_val_every_n_epoch``.
     no_weight_decay_for_bias_and_norm : bool, default=False
         When ``True``, bias vectors and normalisation-layer scale/shift
-        parameters receive zero weight decay.  Recommended for transformer-
-        style models with ``LayerNorm``.
+        parameters receive zero weight decay.  Normalisation layers include
+        PyTorch's and DeepTab's own, such as the ``RMSNorm`` that Mambular
+        uses by default.  Recommended for transformer-style models with
+        ``LayerNorm``.
     checkpoint_path : str, default="model_checkpoints"
         Directory where PyTorch Lightning model checkpoints are saved.
     """

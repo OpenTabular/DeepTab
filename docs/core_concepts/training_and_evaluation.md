@@ -235,7 +235,7 @@ TrainerConfig(
 )
 ```
 
-**Selective weight decay** (recommended for transformer models, where bias and `LayerNorm` / `BatchNorm` parameters are excluded):
+**Selective weight decay** (recommended for transformer models, where bias and normalisation-layer parameters are excluded, for PyTorch's layers such as `LayerNorm` / `BatchNorm` and for DeepTab's own, such as `RMSNorm`):
 
 ```python
 TrainerConfig(
