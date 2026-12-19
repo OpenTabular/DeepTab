@@ -76,6 +76,47 @@ def test_saved_preprocessing_metadata_describes_the_fitted_preprocessor(model_cl
 
 
 @pytest.mark.parametrize("model_class, fit_options", [(MLPRegressor, {}), (MLPLSS, {"family": "normal"})])
+def test_saved_metadata_of_a_default_estimator_describes_the_fitted_preprocessor(model_class, fit_options, tmp_path):
+    """A default preprocessor has no kwargs; that empty record must survive a second save."""
+    features = np.random.default_rng(0).normal(size=(80, 3))
+    model = model_class(random_state=0)
+    model.fit(features, features[:, 0] * 2, max_epochs=1, default_root_dir=str(tmp_path), **fit_options, **FIT_KWARGS)
+    model.set_params(cat_cutoff=0.2)
+    path = str(tmp_path / "model.deeptab")
+    model.save(path)
+
+    loaded = model_class.load(path)
+    assert loaded.preprocessing_metadata_["kwargs"] == {}
+    assert loaded.get_params()["cat_cutoff"] == 0.2
+
+    loaded.save(path)
+    assert model_class.load(path).preprocessing_metadata_["kwargs"] == {}
+
+
+@pytest.mark.parametrize("model_class, fit_options", [(MLPRegressor, {}), (MLPLSS, {"family": "normal"})])
+def test_artifact_without_a_network_config_can_be_changed_and_saved_again(model_class, fit_options, tmp_path):
+    """Artifacts written before network_config existed were built from their config."""
+    import torch
+
+    model, features = _fitted(model_class, tmp_path, **fit_options)
+    expected = model.predict(features)
+    path = str(tmp_path / "model.deeptab")
+    model.save(path)
+    bundle = torch.load(path, weights_only=False)
+    del bundle["network_config"]
+    torch.save(bundle, path)
+
+    loaded = model_class.load(path)
+    loaded.set_params(model_config__layer_sizes=[32, 8])
+    loaded.save(path)
+
+    reloaded = model_class.load(path)
+    np.testing.assert_allclose(reloaded.predict(features), expected, rtol=1e-6)
+    assert reloaded.architecture_metadata_["config"]["layer_sizes"] == [16]
+    assert reloaded.get_params()["model_config"].layer_sizes == [32, 8]
+
+
+@pytest.mark.parametrize("model_class, fit_options", [(MLPRegressor, {}), (MLPLSS, {"family": "normal"})])
 def test_continuation_after_set_params_uses_the_fitted_preprocessor(model_class, fit_options, tmp_path):
     model, features = _fitted(model_class, tmp_path, **fit_options)
     model.set_params(preprocessing_config__cat_cutoff=0.2)

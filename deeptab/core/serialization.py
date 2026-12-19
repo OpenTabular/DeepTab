@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import platform
 import warnings
 from dataclasses import fields, is_dataclass
@@ -712,10 +713,17 @@ def restore_base_state(obj: Any, bundle: dict[str, Any]) -> None:
     obj.random_state = bundle.get("random_state")
     obj._preprocessor_arg_names = list(_PREPROCESSOR_ARG_NAMES)
     # What the loaded network was built from, so saving it again describes it.
-    obj._built_config = bundle.get("network_config", bundle["config"])
-    obj._built_preprocessor_kwargs = dict(
-        (bundle.get("preprocessing_metadata") or {}).get("kwargs") or obj._preprocessor_kwargs
-    )
+    # It must be an object of its own: set_params() changes obj.config in place.
+    # An artifact written before network_config existed was built from its
+    # config, as was one whose estimator kept no record of its own.
+    network_config = bundle.get("network_config")
+    if network_config is None or network_config is bundle["config"]:
+        network_config = copy.deepcopy(bundle["config"])
+    obj._built_config = network_config
+    # An empty dict is a valid record (a default preprocessor), so only a
+    # missing one falls back to the estimator's current parameters.
+    fitted_kwargs = (bundle.get("preprocessing_metadata") or {}).get("kwargs")
+    obj._built_preprocessor_kwargs = dict(obj._preprocessor_kwargs if fitted_kwargs is None else fitted_kwargs)
 
 
 def restore_loaded_metadata(obj: Any, bundle: dict[str, Any]) -> None:
