@@ -62,16 +62,19 @@ def _build_trainer_callbacks(builtin_callbacks: list[Callback], trainer_kwargs: 
     for that flag, so an explicitly added one would otherwise always print.
 
     The built-in ``ModelCheckpoint`` is left out when the caller disabled
-    checkpointing with Lightning's ``enable_checkpointing=False``. Lightning
-    rejects that flag together with any checkpoint callback, so the built-in
-    one would make every such fit fail. A checkpoint callback the caller
-    supplied is kept, and Lightning reports the contradiction.
+    checkpointing with Lightning's ``enable_checkpointing=False``, or with
+    another value Lightning reads as false, such as ``0``. Lightning rejects
+    that flag together with any checkpoint callback, so the built-in one
+    would make every such fit fail. A checkpoint callback the caller supplied
+    is kept, and Lightning reports the contradiction.
     """
     user_callbacks = trainer_kwargs.pop("callbacks", None) or []
     if isinstance(user_callbacks, Callback):
         user_callbacks = [user_callbacks]
     callbacks = list(builtin_callbacks)
-    if trainer_kwargs.get("enable_checkpointing") is False:
+    # None is Lightning's "not set", which enables checkpointing.
+    enable_checkpointing = trainer_kwargs.get("enable_checkpointing")
+    if enable_checkpointing is not None and not enable_checkpointing:
         callbacks = [callback for callback in callbacks if not isinstance(callback, ModelCheckpoint)]
     enable_model_summary = trainer_kwargs.get("enable_model_summary")
     if (enable_model_summary is None or enable_model_summary) and not any(

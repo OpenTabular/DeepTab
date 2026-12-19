@@ -196,7 +196,9 @@ still leaves the training loader empty. Reduce `batch_size` or disable
 Early stopping and checkpoint selection use the effective `monitor` and `mode`:
 explicit `fit()` arguments override `TrainerConfig`, whose defaults are
 `"val_loss"` and `"min"`. The best checkpoint is
-loaded back after training automatically. Pass `checkpoint_path` directly to `fit()` to save
+loaded back after training automatically, unless checkpointing is turned off
+with `enable_checkpointing=False` (see
+[Lightning Trainer passthrough](#lightning-trainer-passthrough)). Pass `checkpoint_path` directly to `fit()` to save
 exactly there (`checkpoint_path/best_model.ckpt`); otherwise (including when `checkpoint_path`
 only comes from `TrainerConfig`) each run writes to its own timestamped sub-directory
 (`checkpoint_path/<YYYYMMDD_HHMMSS>_<run_id>/best_model.ckpt`, or `<run_dir>/checkpoints/` when
@@ -546,12 +548,17 @@ model.fit(
 )
 ```
 
-`enable_checkpointing=False` turns off the best-model checkpoint. Nothing is
-written to `checkpoint_path`, and the estimator keeps the weights of the last
-epoch instead of the best one. Early stopping still applies: when it ends the
-run, the last epoch lies `patience` epochs after the best one. Use the option
-when the checkpoint directory must stay untouched, for example on a read-only
-file system.
+`enable_checkpointing=False` turns off the best-model checkpoint. No checkpoint
+file is written, and the estimator keeps the weights of the last epoch instead
+of the best one. Early stopping still applies: when it ends the run, the last
+epoch lies `patience` epochs after the best one. Use the option when no
+checkpoint file may be written, for example on a read-only file system.
+
+Without a checkpoint there is no best epoch to report: `best_epoch` and
+`best_val_loss` are empty in the run record, a hyperparameter search compares
+its trials by the validation loss of their last epoch, and
+`mlflow_log_model=True` has no checkpoint to upload. A run directory still gets
+its (empty) `checkpoints/` folder.
 
 ---
 
