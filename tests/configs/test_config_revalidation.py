@@ -6,6 +6,7 @@ import warnings
 
 import numpy as np
 import pytest
+import torch
 
 from deeptab.configs import MLPConfig, NDTFConfig, TrainerConfig
 from deeptab.core.exceptions import ConfigWarning, IncompatibleParamsError, InvalidParamError
@@ -55,6 +56,27 @@ class TestRevalidateIfChanged:
         config.set_params(layer_sizes=np.array([16, 8]))
         config._revalidate_if_changed()
         config._revalidate_if_changed()
+
+    def test_tensor_valued_field_is_compared_safely(self):
+        """Comparing two multi-element tensors raises a RuntimeError, not a ValueError."""
+        config = TrainerConfig()
+        config.set_params(optimizer_kwargs={"betas": torch.tensor([0.9, 0.99])})
+        config._revalidate_if_changed()
+        config.set_params(optimizer_kwargs={"betas": torch.tensor([0.9, 0.99])})
+        config._revalidate_if_changed()
+
+    def test_validation_snapshot_is_not_a_hyperparameter(self):
+        """The network reports the config's fields, not the record of what was validated."""
+        model = MLPRegressor(
+            model_config=MLPConfig(layer_sizes=[8]),
+            trainer_config=TrainerConfig(max_epochs=1, batch_size=16),
+        )
+        features = np.random.default_rng(0).standard_normal((48, 3)).astype(np.float32)
+        model.fit(features, features[:, 0].copy(), random_state=0, **_TRAINER_OPTIONS)
+        assert model._task_model is not None
+        reported = vars(model._task_model.estimator.hparams)
+        assert not [name for name in reported if name.startswith("_")]
+        assert reported["layer_sizes"] == [8]
 
 
 def _data(estimator_cls):

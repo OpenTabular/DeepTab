@@ -97,8 +97,9 @@ __all__ = [
 def _same_field_values(current: tuple, validated: tuple | None) -> bool:
     """Return whether two snapshots of a config's field values hold the same values.
 
-    A value whose comparison has no single truth value (e.g. a NumPy array)
-    counts as changed, so it is validated again rather than trusted.
+    A value whose comparison fails or has no single truth value (e.g. a NumPy
+    array or a tensor) counts as changed, so it is validated again rather than
+    trusted.
     """
     if validated is None or len(current) != len(validated):
         return False
@@ -108,7 +109,9 @@ def _same_field_values(current: tuple, validated: tuple | None) -> bool:
         try:
             if not bool(value == previous):
                 return False
-        except (TypeError, ValueError):
+        except Exception:
+            # NumPy raises ValueError for an ambiguous truth value, torch a
+            # RuntimeError; any failed comparison means "validate again".
             return False
     return True
 

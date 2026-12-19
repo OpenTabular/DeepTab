@@ -39,8 +39,13 @@ class BaseModel(nn.Module):
         if ignore is None:
             ignore = []
 
-        # Filter the config and extra hparams for ignored keys
-        config_hparams = {k: v for k, v in vars(self.config).items() if k not in ignore} if self.config else {}
+        # Filter the config and extra hparams for ignored keys. A config's
+        # private attributes are its own bookkeeping, not hyperparameters.
+        config_hparams = (
+            {k: v for k, v in vars(self.config).items() if k not in ignore and not k.startswith("_")}
+            if self.config
+            else {}
+        )
         extra_hparams = {k: v for k, v in self.extra_hparams.items() if k not in ignore}
         config_hparams.update(extra_hparams)
 
