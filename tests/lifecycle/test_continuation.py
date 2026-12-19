@@ -489,6 +489,81 @@ def test_balanced_sampling_uses_new_labels(tmp_path):
     np.testing.assert_allclose(loader.sampler.weights.numpy(), 1 / counts[1 - labels[:32]])
 
 
+def test_loaded_classifier_continues_with_balanced_sampling(tmp_path):
+    features = np.random.default_rng(17).normal(size=(48, 3)).astype(np.float32)
+    labels = (features[:, 0] > 0).astype(int)
+    model = MLPClassifier(
+        model_config=MLPConfig(layer_sizes=[8]),
+        trainer_config=TrainerConfig(max_epochs=1, checkpoint_path=str(tmp_path)),
+        random_state=17,
+    )
+    options: dict[str, Any] = {"accelerator": "cpu", "logger": False, "enable_progress_bar": False}
+    model.fit(features[:32], labels[:32], X_val=features[32:], y_val=labels[32:], balanced_sampler=True, **options)
+    path = str(tmp_path / "model.deeptab")
+    model.save(path)
+
+    loaded = MLPClassifier.load(path)
+    capture = _ContinuationCapture()
+    loaded.fit(
+        features[:32],
+        1 - labels[:32],
+        X_val=features[32:],
+        y_val=1 - labels[32:],
+        rebuild=False,
+        callbacks=[capture],
+        **options,
+    )
+    loader = capture.datamodule.train_dataloader()
+    assert isinstance(loader.sampler, WeightedRandomSampler)
+    counts = np.bincount(1 - labels[:32])
+    np.testing.assert_allclose(loader.sampler.weights.numpy(), 1 / counts[1 - labels[:32]])
+
+    # The continued model saves the mode again.
+    loaded.save(path)
+    assert getattr(MLPClassifier.load(path)._data_module, "sampler", None) == "balanced"
+
+
+@pytest.mark.parametrize("sample_weight", [None, np.arange(1, 33)], ids=["uniform", "row-weights"])
+def test_artifact_stores_no_row_sampling_weights(tmp_path, sample_weight):
+    """Row weights describe one training set; the artifact stores the sampling mode only."""
+    features = np.random.default_rng(17).normal(size=(48, 3)).astype(np.float32)
+    labels = (features[:, 0] > 0).astype(int)
+    model = MLPClassifier(
+        model_config=MLPConfig(layer_sizes=[8]),
+        trainer_config=TrainerConfig(max_epochs=1, checkpoint_path=str(tmp_path)),
+        random_state=17,
+    )
+    options: dict[str, Any] = {"accelerator": "cpu", "logger": False, "enable_progress_bar": False}
+    model.fit(
+        features[:32], labels[:32], X_val=features[32:], y_val=labels[32:], sample_weight=sample_weight, **options
+    )
+    path = str(tmp_path / "model.deeptab")
+    model.save(path)
+    assert torch.load(path, weights_only=False)["sampler"] is None
+    assert getattr(MLPClassifier.load(path)._data_module, "sampler", None) is None
+
+
+def test_artifact_without_a_sampling_mode_loads(tmp_path):
+    """Artifacts written before the sampling mode was stored load and sample uniformly."""
+    features = np.random.default_rng(17).normal(size=(48, 3)).astype(np.float32)
+    labels = (features[:, 0] > 0).astype(int)
+    model = MLPClassifier(
+        model_config=MLPConfig(layer_sizes=[8]),
+        trainer_config=TrainerConfig(max_epochs=1, checkpoint_path=str(tmp_path)),
+        random_state=17,
+    )
+    model.fit(features, labels, balanced_sampler=True, accelerator="cpu", logger=False, enable_progress_bar=False)
+    path = str(tmp_path / "model.deeptab")
+    model.save(path)
+    bundle = torch.load(path, weights_only=False)
+    del bundle["sampler"]
+    torch.save(bundle, path)
+
+    loaded = MLPClassifier.load(path)
+    assert getattr(loaded._data_module, "sampler", None) is None
+    np.testing.assert_array_equal(loaded.predict(features), model.predict(features))
+
+
 def test_continuation_refreshes_targets_and_batch_size_without_replacing_weights(tmp_path):
     features = np.random.default_rng(17).normal(size=(48, 3)).astype(np.float32)
     targets = features[:, 0].copy()

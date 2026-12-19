@@ -287,6 +287,11 @@ This includes explicitly supplying an empty metric dictionary. Balanced
 sampling recalculates weights from the new labels, but explicit per-row weights
 from an earlier fit cannot be carried over implicitly.
 
+A saved artifact stores the sampling mode, so a classifier returned by `load()`
+continues with balanced sampling as well. Per-row weights are not stored.
+Artifacts saved before the mode was stored continue with uniform sampling; use
+`rebuild=True` with `balanced_sampler=True` to restore it.
+
 ```{important}
 Continuation creates a new trainer, optimizer, and scheduler. Epoch numbering
 restarts, and momentum, adaptive optimizer accumulators, and scheduler progress

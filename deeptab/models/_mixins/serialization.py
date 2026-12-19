@@ -191,6 +191,9 @@ class _SerializationMixin:
             batch_size=bundle["batch_size"],
             shuffle=False,
             regression=bundle["regression"],
+            # The sampling mode of the saved fit, which fit(rebuild=False) keeps.
+            # Artifacts written before it was stored sample uniformly.
+            sampler=bundle.get("sampler"),
         )
         obj._data_module.num_feature_info = bundle["feature_info"]["num"]
         obj._data_module.cat_feature_info = bundle["feature_info"]["cat"]
