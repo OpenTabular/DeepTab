@@ -517,7 +517,14 @@ model.set_params(
 
 Nested `<config>__<field>` keys need an estimator constructed with config
 objects, as above. On a default-constructed estimator, which stores `None` for
-every config, they raise `ValueError`.
+every config, they raise `ValueError`. Such an estimator takes the fields of its
+model config as flat names instead, such as `set_params(layer_sizes=[64, 32])`.
+It also takes the v1 preprocessing names, such as `numerical_preprocessing` or
+`n_bins`, which are resolved like the deprecated `PreprocessingConfig` fields of
+the same name. Prefer passing a `PreprocessingConfig` for new code. Flat
+preprocessing parameters describe the next `fit()`: they leave the fitted
+preprocessor of the current model untouched, and an estimator returned by
+`load()` refits with the parameters `get_params()` reports.
 
 The same nested keys work in `GridSearchCV`:
 
