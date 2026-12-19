@@ -294,6 +294,34 @@ class TestParamInheritance:
             assert feature_info["a"]["dimension"] == 1
             assert feature_info["b"]["dimension"] > 1
 
+    def test_removed_preprocessing_config_does_not_reach_the_refit_of_a_loaded_model(self, tmp_path):
+        """Only flat parameters are carried over, not what a removed config left in the fitted preprocessor."""
+        from deeptab.configs import PreprocessingConfig
+
+        def fit(estimator: MLPLSS) -> None:
+            estimator.fit(
+                _X, _Y, family="normal", max_epochs=1, accelerator="cpu", enable_progress_bar=False, logger=False
+            )
+
+        model = MLPLSS(
+            preprocessing_config=PreprocessingConfig(numerical_method="minmax", cat_cutoff=0.3, output_dim=7),
+            random_state=0,
+        )
+        fit(model)
+        model.set_params(preprocessing_config=None)
+        path = str(tmp_path / "model.deeptab")
+        model.save(path)
+
+        loaded = MLPLSS.load(path)
+        assert loaded.get_params()["preprocessing_config"] is None
+        fit(loaded)
+
+        fitted = getattr(loaded._data_module, "preprocessor", None)
+        assert fitted is not None
+        defaults = MLPLSS(random_state=0)._preprocessor.get_params(deep=False)
+        for name in ("numerical_method", "cat_cutoff", "output_dim"):
+            assert fitted.get_params(deep=False)[name] == defaults[name]
+
 
 # ---------------------------------------------------------------------------
 # 5. LSS-specific methods

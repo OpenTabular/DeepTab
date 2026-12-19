@@ -201,11 +201,18 @@ class SklearnBaseLSS(SklearnBase):
             random_state=random_state,
             observability_config=getattr(self, "_observability_config", None),
         )
-        if self.preprocessing_config is None and hasattr(previous_preprocessor, "get_params"):
-            # Without a preprocessing_config, the constructor and set_params()
-            # apply flat preprocessing parameters (e.g. cat_cutoff) to the
-            # current preprocessor, as for classifiers and regressors. Carry
-            # them over; the task, seed and verbosity are this fit's own.
+        if (
+            self.preprocessing_config is None
+            and self._preprocessor_kwargs
+            and hasattr(previous_preprocessor, "get_params")
+        ):
+            # Without a preprocessing_config, set_params() applies flat
+            # preprocessing parameters (e.g. cat_cutoff) to the current
+            # preprocessor, as for classifiers and regressors. Carry them
+            # over; the task, seed and verbosity are this fit's own. Without
+            # flat parameters there is nothing to carry over: the current
+            # preprocessor may then be a leftover, such as the fitted one a
+            # load() restored after its preprocessing_config was removed.
             self._preprocessor.set_params(
                 **{
                     name: value
