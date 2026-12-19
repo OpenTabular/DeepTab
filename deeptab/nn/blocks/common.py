@@ -776,14 +776,16 @@ class EmbeddingLayer(nn.Module):
 
         Parameters
         ----------
-        num_features : list of torch.Tensor or None
-            One tensor per numerical feature. An empty list or ``None`` means
-            the table has no numerical features; every ``embedding_type`` then
-            embeds only the categorical and external embedding features.
-        cat_features : list of torch.Tensor or None
-            One tensor per categorical feature.
+        num_features : list of torch.Tensor
+            One tensor per numerical feature the layer was built with. A layer
+            built without numerical features takes an empty list and adds no
+            numerical tokens, whatever its ``embedding_type``.
+        cat_features : list of torch.Tensor
+            One tensor per categorical feature; an empty list for a table
+            without categorical features.
         emb_features : list of torch.Tensor
-            One tensor per external embedding feature.
+            One tensor per external embedding feature; an empty list without
+            external embeddings.
 
         Returns
         -------
@@ -822,10 +824,12 @@ class EmbeddingLayer(nn.Module):
         if self.embedding_type == "plr":
             # check pre-processing type compatibility with plr
             self.check_plr_embedding_compatibility(self.feature_info)
-            # For PLR, pass all numerical features together. A table without
-            # numerical columns passes an empty list, which cannot be stacked;
-            # PLR then adds no tokens, like the other embedding types.
-            if num_features is not None and len(num_features) > 0:
+            # For PLR, pass all numerical features together. A layer built
+            # without numerical features receives an empty list, which cannot
+            # be stacked, and adds no numerical tokens. The layer's own schema
+            # decides, as for the other embedding types: a layer built with
+            # numerical features still fails on a batch without them.
+            if num_features is not None and self.feature_info[0]:
                 num_features = torch.stack(num_features, dim=1).squeeze(
                     -1
                 )  # Stack features along the feature dimension
