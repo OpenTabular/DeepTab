@@ -150,6 +150,12 @@ assert loaded.random_state == 42
 loaded.fit(X_train, y_train)
 ```
 
+The configs saved for refitting are the ones `get_params()` reports when you
+call `save()`, which can differ from those the network was trained with if
+`set_params()` ran after `fit()`. The weights, `architecture_metadata_`, and
+`preprocessing_metadata_` always describe the network and preprocessor that were
+fitted, and `load()` rebuilds that network.
+
 ```{note}
 A normal refit rebuilds the network and refits preprocessing. It does not resume
 optimizer state or the previous epoch. Put reusable settings in the constructor

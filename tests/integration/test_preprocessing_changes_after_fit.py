@@ -1,7 +1,8 @@
-"""Changing preprocessing settings on a fitted estimator prepares the *next* fit().
+"""Changing settings on a fitted estimator prepares the *next* fit().
 
 The fitted model must keep working: saving it, and continuing to train it with
-rebuild=False, both need the preprocessor the data was actually fitted with.
+rebuild=False, both need the preprocessor the data was actually fitted with,
+and a saved artifact must rebuild and describe the network that was trained.
 """
 
 import numpy as np
@@ -34,6 +35,44 @@ def test_save_after_set_params_keeps_the_fitted_preprocessor(model_class, fit_op
     path = str(tmp_path / "model.deeptab")
     model.save(path)
     np.testing.assert_allclose(model_class.load(path).predict(features), expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("model_class, fit_options", [(MLPRegressor, {}), (MLPLSS, {"family": "normal"})])
+def test_save_after_model_config_change_rebuilds_the_fitted_network(model_class, fit_options, tmp_path):
+    model, features = _fitted(model_class, tmp_path, **fit_options)
+    expected = model.predict(features)
+    model.set_params(model_config__layer_sizes=[32, 8])
+    path = str(tmp_path / "model.deeptab")
+    model.save(path)
+
+    loaded = model_class.load(path)
+    np.testing.assert_allclose(loaded.predict(features), expected, rtol=1e-6)
+    # The artifact describes the network it holds, and keeps the estimator's
+    # parameters for refitting.
+    assert loaded.architecture_metadata_["config"]["layer_sizes"] == [16]
+    assert loaded.get_params()["model_config"].layer_sizes == [32, 8]
+
+    # Saving the loaded model again still rebuilds the fitted network.
+    loaded.save(path)
+    np.testing.assert_allclose(model_class.load(path).predict(features), expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("model_class, fit_options", [(MLPRegressor, {}), (MLPLSS, {"family": "normal"})])
+def test_saved_preprocessing_metadata_describes_the_fitted_preprocessor(model_class, fit_options, tmp_path):
+    model, _ = _fitted(model_class, tmp_path, **fit_options)
+    path = str(tmp_path / "model.deeptab")
+    model.save(path)
+    fitted_kwargs = model_class.load(path).preprocessing_metadata_["kwargs"]
+
+    model.set_params(preprocessing_config__numerical_method="quantile", preprocessing_config__cat_cutoff=0.2)
+    model.save(path)
+    loaded = model_class.load(path)
+    assert loaded.preprocessing_metadata_["kwargs"] == fitted_kwargs
+    assert "numerical_method" not in loaded.preprocessing_metadata_["kwargs"]
+    assert loaded.get_params()["preprocessing_config"].numerical_method == "quantile"
+
+    loaded.save(path)
+    assert model_class.load(path).preprocessing_metadata_["kwargs"] == fitted_kwargs
 
 
 @pytest.mark.parametrize("model_class, fit_options", [(MLPRegressor, {}), (MLPLSS, {"family": "normal"})])

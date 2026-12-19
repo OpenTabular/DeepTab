@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import time
 import uuid
@@ -258,6 +259,11 @@ class _FitMixin:
             no_weight_decay_for_bias_and_norm=_no_wd_bn,
             loss_fct=loss_fct,
         )
+        # Remember what this network was built from: set_params() may change
+        # the configs before save(), which must still describe this network
+        # and the preprocessor it was trained with.
+        self._built_config = copy.deepcopy(self.config)
+        self._built_preprocessor_kwargs = dict(self._preprocessor_kwargs)
 
         self._built = True
         self._is_pretrained = False
