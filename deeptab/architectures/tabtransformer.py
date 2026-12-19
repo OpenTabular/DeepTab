@@ -54,6 +54,24 @@ class TabTransformer(BaseModel):
         Class token parameter.
     embedding_norm : nn.Module, optional
         Layer normalization applied after embedding if specified.
+    num_norm : nn.LayerNorm
+        Normalization of the numerical inputs, across the inputs of one row.
+    scalar_numerical_passthrough : torch.Tensor
+        Boolean buffer, present only when the model has exactly one numerical
+        input. See Notes.
+
+    Notes
+    -----
+    ``num_norm`` normalizes each row across its numerical inputs. A single
+    scalar input has nothing to be normalized against: layer normalization
+    maps it to the layer's bias, whatever its value, which removes the
+    feature from the model. A model with exactly one numerical input
+    therefore applies only the scale and shift of ``num_norm`` to it.
+
+    ``scalar_numerical_passthrough`` records that choice in the weights.
+    Weights saved before the buffer existed belong to a model that was trained
+    with the feature removed; loading them sets the buffer to ``False`` and
+    the model computes what it was trained to compute.
     """
 
     def __init__(
@@ -99,6 +117,11 @@ class TabTransformer(BaseModel):
         mlp_input_dim += self.hparams.d_model
 
         self.num_norm = nn.LayerNorm(num_input_dim)
+        # One scalar cannot be normalized across itself: LayerNorm would map it
+        # to its bias and the feature would never reach the head. The buffer is
+        # saved with the weights, so weights from before it existed stay apart.
+        if num_input_dim == 1:
+            self.register_buffer("scalar_numerical_passthrough", torch.tensor(True))
 
         self.tabular_head = MLPhead(
             input_dim=mlp_input_dim,
@@ -112,6 +135,18 @@ class TabTransformer(BaseModel):
         # concatenated in separately), so n_inputs excludes num_feature_info.
         n_inputs = self.embedding_layer.n_tokens
         self.initialize_pooling_layers(config=config, n_inputs=n_inputs, hidden_size=self.hparams.d_model)
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        """Load weights saved before ``scalar_numerical_passthrough`` existed.
+
+        Such weights have no entry for the buffer. They were trained with the
+        single numerical input normalized to a constant, so the buffer is set
+        to ``False`` for them and the model keeps computing that.
+        """
+        key = f"{prefix}scalar_numerical_passthrough"
+        if hasattr(self, "scalar_numerical_passthrough") and key not in state_dict:
+            state_dict[key] = torch.tensor(False)
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     def forward(self, *data):
         """Defines the forward pass of the model.
@@ -134,7 +169,11 @@ class TabTransformer(BaseModel):
         x = self.pool_sequence(x)
 
         if num_features:
-            numerical = self.num_norm(torch.cat(num_features, dim=1))
+            numerical = torch.cat(num_features, dim=1)
+            if bool(getattr(self, "scalar_numerical_passthrough", False)):
+                numerical = numerical * self.num_norm.weight + self.num_norm.bias
+            else:
+                numerical = self.num_norm(numerical)
             x = torch.cat((x, numerical), dim=1)
         preds = self.tabular_head(x)
 
