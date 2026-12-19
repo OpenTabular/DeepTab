@@ -194,12 +194,25 @@ class SklearnBaseLSS(SklearnBase):
         # once the distribution family is set, just above.
         if self.preprocessing_config is not None:
             self._preprocessor_kwargs = self.preprocessing_config.to_preprocessor_kwargs()
+        previous_preprocessor = self._preprocessor
         self._preprocessor = build_preprocessor(
             self.preprocessing_config,
             task="classification" if getattr(self, "family_name", None) == "categorical" else "regression",
             random_state=random_state,
             observability_config=getattr(self, "_observability_config", None),
         )
+        if self.preprocessing_config is None and hasattr(previous_preprocessor, "get_params"):
+            # Without a preprocessing_config, the constructor and set_params()
+            # apply flat preprocessing parameters (e.g. cat_cutoff) to the
+            # current preprocessor, as for classifiers and regressors. Carry
+            # them over; the task, seed and verbosity are this fit's own.
+            self._preprocessor.set_params(
+                **{
+                    name: value
+                    for name, value in previous_preprocessor.get_params(deep=False).items()
+                    if name not in ("task", "random_state", "verbose")
+                }
+            )
 
         X = ensure_dataframe(X)
         set_input_feature_attributes(self, X)
