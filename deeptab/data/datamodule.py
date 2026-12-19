@@ -270,13 +270,21 @@ class TabularDataModule(pl.LightningDataModule):
         Notes
         -----
         The preprocessor is fitted only on the resulting training partition.
-        A column without a single observed value in that partition is filled
-        with a constant there (``0`` in the column's own dtype for a numeric
-        column, the category ``"missing"`` otherwise) and reported with a
-        :class:`~deeptab.core.exceptions.DataWarning`; its values in the
-        validation partition are kept.
+        A column without a single observed value in that partition is set to
+        a constant (``0`` in the column's own dtype for a numeric column, the
+        category ``"missing"`` otherwise), in the validation partition as
+        well: a preprocessor fitted on a constant column cannot scale the
+        values the validation partition holds for it. With
+        ``fit_preprocessing=False`` nothing is filled, and the fitted
+        preprocessor imputes the column.
         This method records data and feature metadata but does not create
         datasets; call ``setup("fit")`` afterward.
+
+        Warns
+        -----
+        DataWarning
+            If a column has no observed value in the training partition. The
+            warning names the columns.
         """
 
         if (X_val is None) != (y_val is None):
@@ -340,9 +348,11 @@ class TabularDataModule(pl.LightningDataModule):
             # hold observed values in the data passed to fit() and none in that
             # partition, when all of them fell into the validation split. PreTab
             # would drop it from the transformed data while still reporting it
-            # as a feature, so it is filled first. This happens before the
-            # columns are aligned, so the warning names the caller's labels.
-            self.X_train = fill_unobserved_training_columns(self.X_train)
+            # as a feature, so it is filled first, and the validation partition
+            # gets the same constant, which the fitted preprocessor could not
+            # scale otherwise. This happens before the columns are aligned, so
+            # the warning names the caller's labels.
+            self.X_train, self.X_val = fill_unobserved_training_columns(self.X_train, self.X_val)
 
         self.X_train = self._align_input_columns(self.X_train)
         self.X_val = self._align_input_columns(self.X_val)

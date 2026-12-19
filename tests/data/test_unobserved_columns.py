@@ -1,5 +1,8 @@
 """A column without observed values in the training partition must not break preprocessing."""
 
+import inspect
+import os
+import types
 import warnings
 
 import numpy as np
@@ -10,7 +13,7 @@ from sklearn.model_selection import train_test_split
 from deeptab.configs import PreprocessingConfig
 from deeptab.core.exceptions import DataWarning
 from deeptab.core.preprocessing import build_preprocessor
-from deeptab.core.sklearn_compat import fill_unobserved_columns
+from deeptab.core.sklearn_compat import fill_unobserved_columns, fill_unobserved_training_columns
 from deeptab.data import TabularDataModule
 
 _N_ROWS = 50
@@ -111,14 +114,18 @@ class TestTrainingPartitionWithoutObservedValues:
         targets = np.random.default_rng(1).normal(size=_N_ROWS)
         datamodule = _datamodule()
 
-        with pytest.warns(DataWarning, match="no observed value in the training partition.*'sparse'"):
+        with pytest.warns(DataWarning, match="no observed value in the training data.*'sparse'"):
             datamodule.preprocess_data(frame, targets, random_state=_SEED)
 
         fill = 0 if kind == "numerical" else "missing"
         training_column = _partition(datamodule, "X_train")["sparse"]
         assert bool((training_column == fill).all())
-        # The validation partition keeps what was observed.
-        assert _partition(datamodule, "X_val")["sparse"].notna().sum() == 1
+        # The validation partition gets the same constant: the preprocessor is
+        # fitted on a constant column and could not scale the observed value.
+        validation_column = _partition(datamodule, "X_val")["sparse"]
+        assert bool((validation_column == fill).all())
+        assert validation_column.dtype == training_column.dtype
+        assert frame["sparse"].notna().sum() == 1  # the caller's frame is not modified
         # The column keeps its dtype and with it the feature type it has for
         # every other split: an integer fill would make a float column categorical.
         numerical, categorical, _ = datamodule.preprocessor.get_feature_info(verbose=False)
@@ -154,7 +161,7 @@ class TestTrainingPartitionWithoutObservedValues:
         targets = np.random.default_rng(1).normal(size=_N_ROWS)
         datamodule = _datamodule(PreprocessingConfig(feature_preprocessing={"sparse": "standardization"}))
 
-        with pytest.warns(DataWarning, match="no observed value in the training partition"):
+        with pytest.warns(DataWarning, match="no observed value in the training data"):
             datamodule.preprocess_data(frame, targets, random_state=_SEED)
 
         numerical, _, _ = datamodule.preprocessor.get_feature_info(verbose=False)
@@ -166,7 +173,7 @@ class TestTrainingPartitionWithoutObservedValues:
         targets = np.random.default_rng(1).normal(size=_N_ROWS)
         datamodule = _datamodule()
 
-        with pytest.warns(DataWarning, match=r"no observed value in the training partition.*\['5'\]"):
+        with pytest.warns(DataWarning, match=r"no observed value in the training data.*\['5'\]"):
             datamodule.preprocess_data(frame, targets, random_state=_SEED)
 
     def test_array_column_observed_only_in_the_validation_partition_is_filled(self):
@@ -174,14 +181,45 @@ class TestTrainingPartitionWithoutObservedValues:
         targets = np.random.default_rng(1).normal(size=_N_ROWS)
         datamodule = _datamodule()
 
-        with pytest.warns(DataWarning, match=r"no observed value in the training partition.*\['1'\]"):
+        with pytest.warns(DataWarning, match=r"no observed value in the training data.*\['1'\]"):
             datamodule.preprocess_data(values, targets, random_state=_SEED)
 
-        assert not np.isnan(values[:, 0]).any()
-        assert np.isnan(values[:, 1]).sum() == _N_ROWS - 1  # the caller's array is not modified
         assert bool((np.asarray(datamodule.X_train)[:, 1] == 0).all())
+        assert bool((np.asarray(datamodule.X_val)[:, 1] == 0).all())
         numerical, categorical, _ = datamodule.preprocessor.get_feature_info(verbose=False)
         assert len(numerical) + len(categorical) == 2
+
+    @pytest.mark.parametrize("container", ["frame", "array"])
+    def test_explicit_partitions_are_filled_in_copies(self, container):
+        """Explicit partitions reach the data module without a split, so it works on the caller's objects."""
+        rng = np.random.default_rng(0)
+        training = pd.DataFrame({"a": rng.normal(size=40), "sparse": np.nan})
+        validation = pd.DataFrame({"a": rng.normal(size=10), "sparse": np.nan})
+        validation.loc[0, "sparse"] = 52000.0
+        if container == "array":
+            training, validation = training.to_numpy(), validation.to_numpy()
+        datamodule = _datamodule()
+
+        with pytest.warns(DataWarning, match="no observed value in the training data.*in the validation data as well"):
+            datamodule.preprocess_data(training, rng.normal(size=40), validation, rng.normal(size=10))
+
+        assert bool((np.asarray(datamodule.X_train)[:, 1] == 0).all())
+        assert bool((np.asarray(datamodule.X_val)[:, 1] == 0).all())
+        assert int(pd.isna(np.asarray(training)[:, 1]).sum()) == 40
+        assert int(pd.isna(np.asarray(validation)[:, 1]).sum()) == 9
+
+    def test_validation_data_with_other_columns_is_left_alone(self):
+        """Columns that cannot be matched by position are not touched; the column check reports them."""
+        rng = np.random.default_rng(0)
+        training = pd.DataFrame({"a": rng.normal(size=40), "sparse": np.nan})
+        validation = pd.DataFrame({"sparse": rng.normal(size=10), "a": rng.normal(size=10)})
+
+        with pytest.warns(DataWarning, match="no observed value in the training data") as caught:
+            filled, untouched = fill_unobserved_training_columns(training, validation)
+
+        assert "in the validation data as well" not in str(caught[0].message)
+        assert untouched is validation
+        assert bool((filled["sparse"] == 0).all())
 
     def test_fitted_preprocessing_is_reused_without_filling(self):
         """With fit_preprocessing=False the fitted imputer fills the column, as in validation data."""
@@ -197,3 +235,27 @@ class TestTrainingPartitionWithoutObservedValues:
             )
 
         assert bool(_partition(datamodule, "X_train")["sparse"].isna().all())
+
+
+def _call(callback):
+    return callback()
+
+
+def test_warning_names_the_caller_of_the_outermost_package_call():
+    """A search calls fit() through another library; the warning still names the code that started it."""
+    import deeptab
+
+    # A function whose code object lies inside the package. It stands in for a public method
+    # that reaches the data through a callback of another library, as the hyperparameter search does.
+    inside_the_package = os.path.join(os.path.dirname(deeptab.__file__), "_stand_in.py")
+    public_method = types.FunctionType(_call.__code__.replace(co_filename=inside_the_package), globals())
+    training = pd.DataFrame({"a": [1.0, 2.0], "sparse": [np.nan, np.nan]})
+
+    def other_library():
+        return fill_unobserved_training_columns(training)
+
+    with pytest.warns(DataWarning, match="no observed value in the training data") as caught:
+        line = inspect.currentframe().f_lineno + 1  # type: ignore[union-attr]
+        public_method(other_library)
+
+    assert [(warning.filename, warning.lineno) for warning in caught] == [(__file__, line)]

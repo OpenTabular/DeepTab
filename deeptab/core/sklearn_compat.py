@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import os
+import warnings
 from typing import Any
 
 import numpy as np
@@ -11,6 +12,7 @@ import pandas as pd
 
 from deeptab.core.exceptions import (
     ColumnDtypeError,
+    DataWarning,
     column_count_error,
     column_dtype_error,
     column_name_error,
@@ -148,8 +150,8 @@ def fill_unobserved_columns(df: pd.DataFrame, *, keep_dtype: bool = False) -> tu
     keep_dtype : bool, default=False
         Whether a filled numeric column keeps its dtype. With ``False`` the
         column becomes the integer ``0``. With ``True`` it becomes ``0`` in its
-        own dtype, so a float column stays a float column and PreTab infers
-        the feature type it would infer from the column's observed values.
+        own dtype, so a float column stays a float column and with that a
+        numerical feature.
 
     Returns
     -------
@@ -187,24 +189,50 @@ def _fill_unobserved_array_columns(array: np.ndarray) -> tuple[np.ndarray, list[
     return array, positions.tolist()
 
 
-def _stacklevel_of_caller() -> int:
-    """Return the ``stacklevel`` at which :func:`warn_data` reports the code that called DeepTab.
+def _copy_constant_columns(source: Any, target: Any, positions: list[int]) -> tuple[Any, bool]:
+    """Give *target* the constant columns of *source* at *positions*.
 
-    A warning about the training data is raised several calls below ``fit()``,
-    at a depth that differs between the estimator families, so no fixed level
-    names the line that called DeepTab.
+    Returns *target* unchanged, with ``False``, when its columns cannot be
+    matched to those of *source* by position: another container type, another
+    width or other column labels.
+    """
+    if isinstance(source, pd.DataFrame) and isinstance(target, pd.DataFrame):
+        if not target.columns.equals(source.columns):
+            return target, False
+        target = target.copy()
+        for position in positions:
+            constant = source.iloc[:, position]
+            target.isetitem(position, pd.Series(constant.iloc[0], index=target.index, dtype=constant.dtype))
+        return target, True
+    if isinstance(source, np.ndarray) and isinstance(target, np.ndarray) and target.shape[1:] == source.shape[1:]:
+        target = target.copy()
+        target[:, positions] = source[0, positions]
+        return target, True
+    return target, False
+
+
+def _warn_data_at_caller(message: str) -> None:
+    """Issue a :class:`DataWarning` that names the code which called DeepTab.
+
+    A warning about the training data is raised several calls below the public
+    method, at a depth that differs between the estimator families and during
+    a hyperparameter search, so no fixed ``stacklevel`` fits. The outermost
+    frame of this package on the stack belongs to the public method; the frame
+    above it is the caller.
     """
     package = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + os.sep
     frame = inspect.currentframe()
-    level = 1
-    while frame is not None and os.path.abspath(frame.f_code.co_filename).startswith(package):
+    level, outermost = 1, 1
+    while frame is not None:
+        if os.path.abspath(frame.f_code.co_filename).startswith(package):
+            outermost = level
         frame = frame.f_back
         level += 1
-    return level
+    warnings.warn(message, DataWarning, stacklevel=outermost + 1)
 
 
-def fill_unobserved_training_columns(X: Any) -> Any:
-    """Fill the columns of a training partition that hold no observed value.
+def fill_unobserved_training_columns(X_train: Any, X_val: Any = None) -> tuple[Any, Any]:
+    """Fill the columns that hold no observed value in the training data.
 
     :func:`ensure_dataframe` fills the columns that are empty in all the data
     passed to ``fit()``. A column can still be empty in the training partition
@@ -214,36 +242,58 @@ def fill_unobserved_training_columns(X: Any) -> Any:
     :class:`~deeptab.core.exceptions.DataWarning`.
 
     A numeric column is filled with ``0`` in its own dtype and every other
-    column with the category ``"missing"``. Keeping the dtype keeps the feature
-    type: a float column stays numerical whichever rows the split takes. The
-    integer ``0`` would turn it into a categorical feature for that split only.
+    column with the category ``"missing"``. Keeping the dtype means that a
+    float column stays a numerical feature whichever rows the split takes; the
+    integer ``0`` would turn it into a categorical feature for that split
+    only.
+
+    The same columns of *X_val* are set to the same constant. A preprocessor
+    fitted on a constant column cannot scale the values that the validation
+    data holds for it, and an unscaled value would dominate the validation
+    loss that selects the model.
 
     Parameters
     ----------
-    X : pandas.DataFrame or numpy.ndarray
-        The training partition a preprocessor is about to be fitted on. Any
-        other input is returned as it is.
+    X_train : pandas.DataFrame or numpy.ndarray
+        The training data a preprocessor is about to be fitted on. Any other
+        input is returned as it is.
+    X_val : pandas.DataFrame, numpy.ndarray or None, default=None
+        The validation data of the same fit. It is changed only when its
+        columns match those of *X_train* by position.
 
     Returns
     -------
-    pandas.DataFrame or numpy.ndarray
-        *X* itself, or a copy with the unobserved columns filled.
+    X_train : pandas.DataFrame or numpy.ndarray
+        *X_train* itself, or a copy with the unobserved columns filled.
+    X_val : pandas.DataFrame, numpy.ndarray or None
+        *X_val* itself, or a copy with the same columns set to the constant.
+
+    Warns
+    -----
+    DataWarning
+        If a column was filled. The warning names the columns and is
+        attributed to the code that called DeepTab.
     """
-    if isinstance(X, pd.DataFrame):
-        X, filled = fill_unobserved_columns(X, keep_dtype=True)
-    elif isinstance(X, np.ndarray) and X.ndim == 2:
-        X, filled = _fill_unobserved_array_columns(X)
+    if isinstance(X_train, pd.DataFrame):
+        filled_frame, labels = fill_unobserved_columns(X_train, keep_dtype=True)
+        positions = np.flatnonzero(np.asarray(X_train.isna().all(axis=0), dtype=bool)).tolist() if labels else []
+        X_train = filled_frame
+    elif isinstance(X_train, np.ndarray) and X_train.ndim == 2:
+        X_train, positions = _fill_unobserved_array_columns(X_train)
+        labels = positions
     else:
-        return X
-    if filled:
-        warn_data(
-            f"The following column(s) have no observed value in the training partition and were "
-            f"imputed with a constant there: {[str(c) for c in filled]}. Any observed values of "
-            f"these columns are in the validation partition, which keeps them. Consider dropping "
-            f"these columns, or split the data yourself (X_val) so that the training data observes them.",
-            stacklevel=_stacklevel_of_caller(),
-        )
-    return X
+        return X_train, X_val
+    if not positions:
+        return X_train, X_val
+    X_val, validation_changed = _copy_constant_columns(X_train, X_val, positions)
+    where = ", in the validation data as well," if validation_changed else ""
+    _warn_data_at_caller(
+        f"The following column(s) have no observed value in the training data: {[str(c) for c in labels]}. "
+        f"They were set to a constant for this fit{where} because nothing can be learned from them. "
+        f"Consider dropping these columns, or pass your own validation split (X_val) in which the "
+        f"training data has values for them."
+    )
+    return X_train, X_val
 
 
 def set_input_feature_attributes(estimator: Any, X: pd.DataFrame) -> None:

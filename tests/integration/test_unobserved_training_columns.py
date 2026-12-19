@@ -1,5 +1,7 @@
 """``fit()`` must not depend on which rows the automatic validation split takes."""
 
+import inspect
+import warnings
 from typing import Any
 
 import numpy as np
@@ -55,20 +57,22 @@ def test_fit_with_a_column_observed_only_in_the_validation_split(model_class, ki
     )
     family: dict[str, Any] = {"family": "normal"} if model_class is MLPLSS else {}
 
-    with pytest.warns(DataWarning, match="no observed value in the training partition.*'sparse'") as caught:
+    with pytest.warns(DataWarning, match="no observed value in the training data.*'sparse'") as caught:
+        line = inspect.currentframe().f_lineno + 1  # type: ignore[union-attr]
         model.fit(features, targets, **family, **_FIT)
 
-    # The scenario under test: the only observed value is in the validation partition.
+    # The only observed value was in the validation partition, which now holds the training constant.
     validation_features = getattr(model._data_module, "X_val", None)
     assert isinstance(validation_features, pd.DataFrame)
-    assert validation_features["sparse"].notna().sum() == 1
+    assert validation_features["sparse"].nunique(dropna=False) == 1
+    assert features["sparse"].notna().sum() == 1
     # The column has the feature type it has for every other split.
     numerical_features = getattr(model._data_module, "num_feature_info", {})
     categorical_features = getattr(model._data_module, "cat_feature_info", {})
     assert "sparse" in (numerical_features if kind == "numerical" else categorical_features)
-    # The warning is attributed to the line that called fit(), in every estimator family.
-    partition_warnings = [warning for warning in caught if "training partition" in str(warning.message)]
-    assert [warning.filename for warning in partition_warnings] == [__file__]
+    # The warning is raised once and names the line that called fit(), in every estimator family.
+    partition_warnings = [warning for warning in caught if "training data" in str(warning.message)]
+    assert [(warning.filename, warning.lineno) for warning in partition_warnings] == [(__file__, line)]
     predictions = np.asarray(model.predict(features))
     assert len(predictions) == _N_ROWS
     assert np.isfinite(predictions.astype(float)).all()
@@ -94,3 +98,20 @@ def test_per_column_numerical_method_applies_for_every_split(seed, tmp_path):
 
     assert "sparse" in getattr(model._data_module, "num_feature_info", {})
     assert np.isfinite(np.asarray(model.predict(features), dtype=float)).all()
+
+
+def test_column_without_any_observed_value_is_not_reported_as_a_split_effect(tmp_path):
+    """A column that is empty in all the data is filled before the split and gets no second warning."""
+    rng = np.random.default_rng(0)
+    features = pd.DataFrame({"a": rng.normal(size=_N_ROWS), "empty": np.nan})
+    model = MLPRegressor(
+        model_config=MLPConfig(layer_sizes=[8]),
+        trainer_config=TrainerConfig(max_epochs=1, batch_size=16, checkpoint_path=str(tmp_path)),
+        random_state=_SEED,
+    )
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        model.fit(features, rng.normal(size=_N_ROWS), **_FIT)
+
+    assert not [warning for warning in caught if "no observed value in the training data" in str(warning.message)]
