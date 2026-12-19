@@ -63,6 +63,9 @@ class _SerializationMixin:
         Candidate-aware models also retain transformed training features and
         targets as detached CPU tensors. Their artifacts contain training-derived
         data and grow with the candidate bank; protect them accordingly.
+        A classifier's sampling mode (``balanced_sampler=True``) is stored for
+        continued training. Per-row sampling weights (``sample_weight``) are
+        not; the bundle only records that they were used.
 
         Parameters
         ----------
@@ -151,6 +154,14 @@ class _SerializationMixin:
             If required retrieval state is missing, malformed, or incompatible.
             Refit from the original data to replace older incomplete artifacts.
 
+        Notes
+        -----
+        A loaded classifier continues with the sampling mode of the saved fit
+        when it is trained further with ``fit(rebuild=False)``. Per-row
+        sampling weights are not part of the artifact, so a model saved after
+        a fit with ``sample_weight`` rejects ``fit(rebuild=False)``; fit it
+        with ``rebuild=True``.
+
         Warnings
         --------
         Load only trusted artifacts. Reconstruction uses pickle-based objects;
@@ -191,7 +202,16 @@ class _SerializationMixin:
             batch_size=bundle["batch_size"],
             shuffle=False,
             regression=bundle["regression"],
+            # The sampling mode of the saved fit, which fit(rebuild=False) keeps.
+            # Artifacts written before it was stored sample uniformly.
+            sampler=bundle.get("sampler"),
         )
+        # Per-row sampling weights are not stored. A model saved after a fit
+        # that used them rejects fit(rebuild=False), as it does in memory. The
+        # data-module interface is minimal, so this is an optional attribute,
+        # read with getattr() like the sampler itself.
+        data_module: Any = obj._data_module
+        data_module.sample_weight_not_restored = bool(bundle.get("sampled_with_row_weights", False))
         obj._data_module.num_feature_info = bundle["feature_info"]["num"]
         obj._data_module.cat_feature_info = bundle["feature_info"]["cat"]
         obj._data_module.embedding_feature_info = bundle["feature_info"]["emb"]

@@ -196,6 +196,9 @@ class TabularDataModule(pl.LightningDataModule):
         self.num_classes = None
         self.stratify = stratify
         self.sampler = sampler
+        # Set by load() for a model whose saved fit used per-row sampling
+        # weights; they are not stored, so such a model cannot continue.
+        self.sample_weight_not_restored = False
         self.vector_targets = vector_targets
         self._train_sample_weights = None
         if self.regression:

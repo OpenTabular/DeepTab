@@ -469,6 +469,32 @@ def restore_retrieval_state(task_model: Any, bundle: dict[str, Any]) -> None:
     task_model.train_targets = state["targets"].detach().to(task_model.device).clone()
 
 
+def _sampling_mode(data_module: Any) -> bool | str | None:
+    """Return the sampling mode a data module trains with, without row weights.
+
+    Continued training (``fit(rebuild=False)``) keeps the sampling mode of the
+    previous fit, so the artifact stores it for a loaded model to continue
+    with. Explicit per-row weights describe the rows of one training set and
+    are not stored.
+    """
+    sampler = getattr(data_module, "sampler", None)
+    return sampler if isinstance(sampler, bool | str) else None
+
+
+def _sampled_with_row_weights(data_module: Any) -> bool:
+    """Return whether a data module trains with explicit per-row sampling weights.
+
+    The weights are not stored, but the artifact records that the fit used
+    them. A loaded model then rejects ``fit(rebuild=False)`` as the fitted
+    model does, instead of continuing with uniform sampling. A model that was
+    loaded from such an artifact and is saved again keeps the record.
+    """
+    sampler = getattr(data_module, "sampler", None)
+    if sampler is not None and not isinstance(sampler, bool | str):
+        return True
+    return bool(getattr(data_module, "sample_weight_not_restored", False))
+
+
 def build_save_bundle(
     estimator: Any,
     *,
@@ -521,6 +547,12 @@ def build_save_bundle(
       of being re-derived from ``num_classes``.
     * ``preprocessor`` — the fitted preprocessing object.
     * ``feature_info`` — numerical, categorical, and embedding feature dicts.
+    * ``sampler`` — the sampling mode of the fit (``"balanced"``, ``True`` or
+      ``None``), which continued training with ``fit(rebuild=False)`` keeps.
+      Explicit per-row sampling weights are not stored.
+    * ``sampled_with_row_weights`` — whether the fit used explicit per-row
+      sampling weights. A loaded model then rejects ``fit(rebuild=False)``,
+      as the fitted model does.
     * ``classes_``, ``n_features_in_``, ``feature_names_in_`` — sklearn-style
       fitted attributes.
     * ``architecture_state``: extra constructor kwargs needed to rebuild an
@@ -603,6 +635,8 @@ def build_save_bundle(
             "emb": estimator._data_module.embedding_feature_info,
         },
         "batch_size": estimator._data_module.batch_size,
+        "sampler": _sampling_mode(estimator._data_module),
+        "sampled_with_row_weights": _sampled_with_row_weights(estimator._data_module),
         "regression": estimator._data_module.regression,
         "model_class": type(estimator._estimator),
         "num_classes": estimator._task_model.num_classes,
