@@ -94,14 +94,18 @@ class TestSetSeedPrimitives:
         random.seed(11)
         np.random.seed(11)
         torch.manual_seed(11)
-        python_state, numpy_state, torch_state = random.getstate(), np.random.get_state(), torch.get_rng_state()
+        # legacy=False returns a dict, typed the same by every supported NumPy version.
+        numpy_state = np.random.get_state(legacy=False)
+        python_state, torch_state = random.getstate(), torch.get_rng_state()
 
         with pytest.raises(ValueError, match=r"non-negative integer no greater than 2\*\*32 - 1"):
             set_seed(seed)
 
         assert os.environ["PYTHONHASHSEED"] == "11"
         assert random.getstate() == python_state
-        np.testing.assert_array_equal(np.random.get_state()[1], numpy_state[1])
+        numpy_state_after = np.random.get_state(legacy=False)
+        np.testing.assert_array_equal(numpy_state_after["state"]["key"], numpy_state["state"]["key"])
+        assert numpy_state_after["state"]["pos"] == numpy_state["state"]["pos"]
         assert torch.equal(torch.get_rng_state(), torch_state)
 
 
