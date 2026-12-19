@@ -79,6 +79,35 @@ class TestSetSeedPrimitives:
         with pytest.raises(ValueError, match="non-negative integer"):
             set_seed(seed)
 
+    def test_largest_32_bit_seed_is_accepted(self):
+        set_seed(2**32 - 1)
+        expected = torch.randn(3)
+        set_seed(np.uint32(2**32 - 1))  # type: ignore[arg-type]  # NumPy integers are accepted at runtime
+        torch.testing.assert_close(torch.randn(3), expected)
+
+    @pytest.mark.parametrize("seed", [-1, 2**32, 2**64, 1.5], ids=["negative", "2**32", "2**64", "float"])
+    def test_rejected_seed_leaves_every_rng_untouched(self, seed, monkeypatch):
+        import os
+        import random
+
+        monkeypatch.setenv("PYTHONHASHSEED", "11")
+        random.seed(11)
+        np.random.seed(11)
+        torch.manual_seed(11)
+        # legacy=False returns a dict, typed the same by every supported NumPy version.
+        numpy_state = np.random.get_state(legacy=False)
+        python_state, torch_state = random.getstate(), torch.get_rng_state()
+
+        with pytest.raises(ValueError, match=r"non-negative integer no greater than 2\*\*32 - 1"):
+            set_seed(seed)
+
+        assert os.environ["PYTHONHASHSEED"] == "11"
+        assert random.getstate() == python_state
+        numpy_state_after = np.random.get_state(legacy=False)
+        np.testing.assert_array_equal(numpy_state_after["state"]["key"], numpy_state["state"]["key"])
+        assert numpy_state_after["state"]["pos"] == numpy_state["state"]["pos"]
+        assert torch.equal(torch.get_rng_state(), torch_state)
+
 
 class TestSeedContext:
     """seed_context is a functional equivalent of set_seed used as a 'with' block."""

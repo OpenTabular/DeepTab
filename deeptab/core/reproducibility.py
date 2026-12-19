@@ -54,6 +54,34 @@ import torch
 
 __all__ = ["seed_context", "set_seed"]
 
+# Largest seed every seeded RNG accepts: NumPy's legacy generator takes 32-bit seeds.
+_MAX_SEED = 2**32 - 1
+
+
+def _validate_seed(seed, name: str = "seed") -> int:
+    """Return *seed* as a Python ``int`` if every RNG DeepTab seeds accepts it.
+
+    Parameters
+    ----------
+    seed : int or numpy.integer
+        The seed to check.
+    name : str, default="seed"
+        Parameter name used in the error message.
+
+    Returns
+    -------
+    int
+        The seed as a Python ``int``.
+
+    Raises
+    ------
+    ValueError
+        If *seed* is not an integer in ``[0, 2**32 - 1]``.
+    """
+    if not isinstance(seed, numbers.Integral) or not 0 <= int(seed) <= _MAX_SEED:
+        raise ValueError(f"{name} must be a non-negative integer no greater than 2**32 - 1, got {seed!r}")
+    return int(seed)
+
 
 def set_seed(seed: int, *, deterministic: bool = False) -> None:
     """Seed every RNG layer used by DeepTab.
@@ -91,6 +119,12 @@ def set_seed(seed: int, *, deterministic: bool = False) -> None:
         exists, and raises ``RuntimeError`` for ops with no deterministic
         variant.  Defaults to ``False``.
 
+    Raises
+    ------
+    ValueError
+        If *seed* is not an integer in ``[0, 2**32 - 1]``. No RNG is seeded
+        in that case.
+
     Examples
     --------
     >>> from deeptab.core.reproducibility import set_seed
@@ -102,10 +136,10 @@ def set_seed(seed: int, *, deterministic: bool = False) -> None:
     >>> (t1 == t2).all().item()
     True
     """
-    if not isinstance(seed, numbers.Integral) or seed < 0:
-        raise ValueError(f"seed must be a non-negative integer, got {seed!r}")
-    # random.seed() rejects NumPy integer scalars, so seed every RNG with the equivalent Python int.
-    seed = int(seed)
+    # Validate before seeding anything, so a rejected seed leaves every RNG
+    # untouched. random.seed() rejects NumPy integer scalars, so every RNG is
+    # seeded with the equivalent Python int.
+    seed = _validate_seed(seed)
 
     # Python / NumPy
     random.seed(seed)

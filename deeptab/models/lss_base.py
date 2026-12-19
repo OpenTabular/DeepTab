@@ -336,7 +336,9 @@ class SklearnBaseLSS(SklearnBase):
             Maximum number of epochs for training. Falls back to the active
             `TrainerConfig`'s value, or 100 when no `TrainerConfig` is set.
         random_state : int or None, default=None
-            RNG seed for reproducibility. An explicit value here always wins
+            RNG seed for reproducibility, an integer in ``[0, 2**32 - 1]``.
+            An invalid seed raises ``ValueError`` before any fitted state is
+            replaced. An explicit value here always wins
             over the ``random_state`` fixed at construction time. When both
             are ``None``, no reseeding happens, so any external
             ``set_seed``/``seed_context`` call already in effect is left
@@ -464,6 +466,7 @@ class SklearnBaseLSS(SklearnBase):
         y = np.asarray(y)
         if y_val is not None:
             y_val = np.asarray(y_val)
+        random_state = self._resolve_fit_seed(random_state)
 
         prepared = None
         if not rebuild:

@@ -298,7 +298,9 @@ class SklearnBaseClassifier(ClassifierMixin, SklearnBase):
             Maximum number of epochs for training. Falls back to the active
             `TrainerConfig`'s value, or 100 when no `TrainerConfig` is set.
         random_state : int or None, default=None
-            RNG seed for reproducibility. An explicit value here always wins
+            RNG seed for reproducibility, an integer in ``[0, 2**32 - 1]``.
+            An invalid seed raises ``ValueError`` before any fitted state is
+            replaced. An explicit value here always wins
             over the ``random_state`` fixed at construction time. When both
             are ``None``, no reseeding happens, so any external
             ``set_seed``/``seed_context`` call already in effect is left
@@ -409,7 +411,7 @@ class SklearnBaseClassifier(ClassifierMixin, SklearnBase):
         sampling weights requires ``rebuild=True``. Balanced sampling retains
         its policy and recomputes weights from the new labels.
 
-        Input and loss/sampling validation occurs before replacing fitted
+        Input, seed, and loss/sampling validation occurs before replacing fitted
         state. Rejection preserves the previous classes, weights, preprocessing,
         and predictions. Failures after rebuilding or training starts invalidate
         prediction until a successful fit. Targets must be finite discrete labels;
@@ -432,6 +434,7 @@ class SklearnBaseClassifier(ClassifierMixin, SklearnBase):
             )
 
         _validate_fit_inputs(X, y, regression=False, X_val=X_val, y_val=y_val)
+        random_state = self._resolve_fit_seed(random_state)
         y = np.asarray(y)
         classes = np.unique(y)
         num_classes = len(classes)

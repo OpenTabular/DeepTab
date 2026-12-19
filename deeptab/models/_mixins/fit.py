@@ -328,6 +328,36 @@ class _FitMixin:
     # Training loop
     # ------------------------------------------------------------------
 
+    def _resolve_fit_seed(self, random_state):
+        """Return the seed a fit uses, rejecting an unusable one.
+
+        Called with the input validation of ``fit()``, before any fitted state
+        is replaced, so a rejected seed leaves the previous fit intact.
+
+        Parameters
+        ----------
+        random_state : int or None
+            The ``fit()`` argument. ``None`` falls back to the constructor's
+            ``random_state``.
+
+        Returns
+        -------
+        int or None
+            The seed as a Python ``int``, or ``None`` when neither is set.
+
+        Raises
+        ------
+        ValueError
+            If the resolved seed is not an integer in ``[0, 2**32 - 1]``.
+        """
+        if random_state is None:
+            random_state = self.random_state
+        if random_state is None:
+            return None
+        from deeptab.core.reproducibility import _validate_seed
+
+        return _validate_seed(random_state, name="random_state")
+
     def _prepare_continuation(
         self,
         X,
@@ -586,7 +616,9 @@ class _FitMixin:
             Maximum number of training epochs. Falls back to the active
             ``TrainerConfig``'s value, or 100 when no ``TrainerConfig`` is set.
         random_state : int or None, default=None
-            RNG seed for reproducibility. An explicit value here always wins
+            RNG seed for reproducibility, an integer in ``[0, 2**32 - 1]``.
+            An invalid seed raises ``ValueError`` before any fitted state is
+            replaced. An explicit value here always wins
             over the ``random_state`` fixed at construction time. When both
             are ``None``, ``fit()`` performs no reseeding, so any external
             :func:`~deeptab.core.reproducibility.set_seed` or
@@ -727,8 +759,7 @@ class _FitMixin:
         if y_val is not None:
             y_val = np.asarray(y_val)
 
-        if random_state is None:
-            random_state = self.random_state
+        random_state = self._resolve_fit_seed(random_state)
         prepared = None
         if not effective_rebuild:
             self._validate_continuation_options(
