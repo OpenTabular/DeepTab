@@ -378,6 +378,13 @@ class TestEmbeddingLayer:
         out = layer([], [torch.randint(0, 5, (B,))] * 2, [])
         assert out.shape == (B, 2, 16)
 
+    @pytest.mark.parametrize("cat_encoding", ["int", "one-hot", "linear"])
+    def test_categorical_feature_without_a_category_count_is_rejected_by_name(self, cat_encoding):
+        """A categorical column passed through as raw values has no cardinality to size an embedding."""
+        raw = {"tier": {"preprocessing": "imputer -> none", "dimension": 1, "categories": None}}
+        with pytest.raises(ValueError, match="'tier' has no category count"):
+            EmbeddingLayer(_num_info(1), raw, {}, _emb_cfg(cat_encoding=cat_encoding))
+
     def test_layer_norm_after_embedding(self):
         layer = EmbeddingLayer(_num_info(2), {}, {}, _emb_cfg(layer_norm_after_embedding=True))
         out = layer([torch.randn(B, 1)] * 2, [], [])

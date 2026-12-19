@@ -638,7 +638,9 @@ class EmbeddingLayer(nn.Module):
             Dictionary where keys are numerical feature names and values are their respective input dimensions.
         cat_feature_info : dict
             Dictionary where keys are categorical feature names and values are the number of categories
-            for each feature.
+            for each feature. A single-column feature without a category count, such as a column that
+            ``feature_preprocessing`` ``"none"`` passes through as raw values, raises a ``ValueError``
+            that names the feature.
         emb_feature_info : dict
             Dictionary where keys are external embedding feature names and values describe their
             dimensions.
@@ -712,7 +714,7 @@ class EmbeddingLayer(nn.Module):
         else:
             raise ValueError("Invalid embedding_type. Choose from 'linear', 'ndt', or 'plr'.")
 
-        def _make_cat_embedding(feature_info):
+        def _make_cat_embedding(feature_name, feature_info):
             # Multi-dimensional categorical features (e.g. already multi-hot
             # encoded upstream) always go through a plain linear projection;
             # cat_encoding only selects how a single integer category id is
@@ -721,6 +723,16 @@ class EmbeddingLayer(nn.Module):
                 return nn.Sequential(
                     nn.Linear(feature_info["dimension"], self.d_model, bias=self.embedding_bias),
                     self.embedding_activation,
+                )
+            if feature_info.get("categories") is None:
+                # feature_preprocessing={column: "none"} passes a categorical
+                # column through as raw values, without a category count.
+                raise ValueError(
+                    f"Categorical feature {feature_name!r} has no category count, so it cannot be embedded. "
+                    "Its preprocessing passes the raw values through, as feature_preprocessing 'none' does "
+                    "for a column that is detected as categorical. Encode the column (for example with "
+                    "'int'), cast it to float so that it is treated as numerical, or set "
+                    "treat_all_integers_as_numerical=True."
                 )
             num_categories = feature_info["categories"] + 1
             if self.cat_encoding == "one-hot":
@@ -742,7 +754,7 @@ class EmbeddingLayer(nn.Module):
             )
 
         self.cat_embeddings = nn.ModuleList(
-            [_make_cat_embedding(feature_info) for feature_name, feature_info in cat_feature_info.items()]
+            [_make_cat_embedding(feature_name, feature_info) for feature_name, feature_info in cat_feature_info.items()]
         )
 
         if len(emb_feature_info) >= 1:

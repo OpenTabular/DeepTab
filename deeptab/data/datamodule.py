@@ -80,41 +80,51 @@ def _preprocessing_target(y):
     return centered @ axes[0]
 
 
-def _reject_unencoded_categorical_features(cat_feature_info) -> None:
-    """Reject categorical features that the fitted preprocessor left unencoded.
+def _reject_unencoded_categorical_features(cat_feature_info, X_train) -> None:
+    """Reject categorical features whose raw values cannot become tensors.
 
-    ``"none"`` is a valid ``feature_preprocessing`` method for a numerical column,
-    where it passes the values through unchanged. Mapped to a categorical column,
-    it leaves the raw category values instead of the integer indices or encoded
-    vectors the tensor pipeline and embedding layers expect: string categories
-    cannot be converted to tensors, and integer categories have no known
-    cardinality to size an embedding table. ``categorical_method="none"`` is
-    already rejected by ``PreprocessingConfig``; this catches the per-column form,
-    whose column types are only known after the preprocessor has been fitted.
+    ``"none"`` is a valid ``feature_preprocessing`` method: it passes the values
+    of a column through unchanged. For a column that is detected as categorical
+    and holds strings or other non-numeric values, the raw values cannot be
+    converted to tensors, so the fit would fail later with an unrelated error.
+    ``categorical_method="none"`` is already rejected by ``PreprocessingConfig``;
+    this catches the per-column form, whose column types are only known after
+    the preprocessor has been fitted.
+
+    A numeric column, such as integer codes, is not rejected: its raw values
+    are usable as they are by the models that do not embed their features.
 
     Parameters
     ----------
     cat_feature_info : dict or None
         Categorical feature metadata from the fitted preprocessor.
+    X_train : pandas.DataFrame or object
+        The training partition the preprocessor transforms. Columns are only
+        inspected when it is a DataFrame.
 
     Raises
     ------
     InvalidParamError
-        If any categorical feature is passed through without an encoding.
+        If a categorical feature with non-numeric values is passed through
+        without an encoding.
     """
+    if not isinstance(X_train, pd.DataFrame):
+        return
     unencoded = [
         str(name)
         for name, info in (cat_feature_info or {}).items()
-        if info.get("categories") is None and str(info.get("preprocessing", "")).split("->")[-1].strip() == "none"
+        if info.get("categories") is None
+        and str(info.get("preprocessing", "")).split("->")[-1].strip() == "none"
+        and name in X_train.columns
+        and not pd.api.types.is_numeric_dtype(X_train[name])
     ]
     if unencoded:
         raise invalid_param_error(
             "PreprocessingConfig",
             "feature_preprocessing",
             dict.fromkeys(unencoded, "none"),
-            "'none' is only valid for numerical columns. It leaves categorical columns as raw, unencoded "
-            "values, which the tensor pipeline cannot use. Encode these columns instead, or, for an integer "
-            "column that should stay numerical, set treat_all_integers_as_numerical=True",
+            "'none' passes a column through unchanged, and these categorical columns hold non-numeric "
+            "values, which cannot be converted to tensors. Encode these columns instead",
             ["int", "one-hot", "pretrained"],
         )
 
@@ -308,9 +318,10 @@ class TabularDataModule(pl.LightningDataModule):
         Raises
         ------
         InvalidParamError
-            If the fitted preprocessor leaves a categorical column unencoded,
-            as ``feature_preprocessing={column: "none"}`` does for a column
-            detected as categorical.
+            If the fitted preprocessor passes a categorical column with
+            non-numeric values through unencoded, as
+            ``feature_preprocessing={column: "none"}`` does for a string
+            column.
 
         Notes
         -----
@@ -401,7 +412,7 @@ class TabularDataModule(pl.LightningDataModule):
             self.cat_feature_info,
             self.embedding_feature_info,
         ) = self.preprocessor.get_feature_info(verbose=False)
-        _reject_unencoded_categorical_features(self.cat_feature_info)
+        _reject_unencoded_categorical_features(self.cat_feature_info, self.X_train)
 
     def _resolve_train_sample_weights(self, train_positions, n_rows):
         """Align explicit sampling weights with the training partition.

@@ -911,25 +911,45 @@ def _feature_preprocessing_frame():
     return frame, frame["amount"].to_numpy()
 
 
-@pytest.mark.parametrize("column", ["city", "tier"])
-def test_feature_preprocessing_none_on_a_categorical_column_is_rejected(column):
-    """'none' leaves a categorical column unencoded, so the data module rejects it by name."""
+def _categorical_none_data_module(column):
     from deeptab.configs import PreprocessingConfig
-    from deeptab.core.exceptions import InvalidParamError
     from deeptab.core.preprocessing import build_preprocessor
 
-    X, y = _feature_preprocessing_frame()
     # With three distinct values, cat_cutoff=0.1 makes the integer column categorical.
     config = PreprocessingConfig(feature_preprocessing={column: "none"}, output_dim=4, cat_cutoff=0.1)
-    dm = TabularDataModule(
+    return TabularDataModule(
         preprocessor=build_preprocessor(config, task="regression"),
         batch_size=16,
         shuffle=False,
         regression=True,
         random_state=0,
     )
-    with pytest.raises(InvalidParamError, match=rf"feature_preprocessing = \{{'{column}': 'none'\}}"):
+
+
+def test_feature_preprocessing_none_on_a_string_categorical_column_is_rejected():
+    """'none' leaves strings that cannot become tensors, so the data module rejects the column by name."""
+    from deeptab.core.exceptions import InvalidParamError
+
+    X, y = _feature_preprocessing_frame()
+    dm = _categorical_none_data_module("city")
+    with pytest.raises(InvalidParamError, match=r"feature_preprocessing = \{'city': 'none'\}"):
         dm.preprocess_data(X, y, random_state=0)
+
+
+def test_feature_preprocessing_none_passes_an_integer_categorical_column_through():
+    """Integer codes are usable as they are, so 'none' keeps passing them through unchanged."""
+    X, y = _feature_preprocessing_frame()
+    dm = _categorical_none_data_module("tier")
+    dm.preprocess_data(X, y, random_state=0)
+    dm.setup("fit")
+
+    cat_feature_info, X_train = dm.cat_feature_info, dm.X_train
+    assert cat_feature_info is not None
+    assert isinstance(X_train, pd.DataFrame)
+    assert cat_feature_info["tier"]["categories"] is None
+    assert cat_feature_info["tier"]["dimension"] == 1
+    transformed: Any = dm.preprocessor.transform(X_train)
+    np.testing.assert_array_equal(np.asarray(transformed["cat_tier"]).ravel(), X_train["tier"].to_numpy())
 
 
 @pytest.mark.parametrize(

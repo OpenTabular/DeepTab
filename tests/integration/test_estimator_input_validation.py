@@ -227,13 +227,9 @@ class TestIntegerColumnLabels:
         np.testing.assert_allclose(predictions, expected, rtol=1e-5)
 
 
-@pytest.mark.parametrize("estimator_name", ["MLPRegressor", "FTTransformerRegressor"])
-@pytest.mark.parametrize("column", ["city", "tier"])
-def test_fit_rejects_feature_preprocessing_none_on_categorical_columns(estimator_name, column):
-    """A per-column 'none' on a categorical column fails with a named config error, not a tensor crash."""
+def _fit_with_a_categorical_column_passed_through(estimator_name, column):
     import deeptab.models as models
     from deeptab.configs import PreprocessingConfig, TrainerConfig
-    from deeptab.core.exceptions import InvalidParamError
 
     rng = np.random.default_rng(0)
     features = pd.DataFrame(
@@ -249,12 +245,33 @@ def test_fit_rejects_feature_preprocessing_none_on_categorical_columns(estimator
         trainer_config=TrainerConfig(max_epochs=1, batch_size=32),
         random_state=0,
     )
-    with pytest.raises(InvalidParamError, match="only valid for numerical columns"):
-        model.fit(
-            features,
-            features["amount"].to_numpy(),
-            accelerator="cpu",
-            logger=False,
-            enable_progress_bar=False,
-            enable_model_summary=False,
-        )
+    model.fit(
+        features,
+        features["amount"].to_numpy(),
+        accelerator="cpu",
+        logger=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+    )
+    return model, features
+
+
+@pytest.mark.parametrize("estimator_name", ["MLPRegressor", "FTTransformerRegressor"])
+def test_fit_rejects_feature_preprocessing_none_on_a_string_column(estimator_name):
+    """A per-column 'none' on a string column fails with a named config error, not a tensor crash."""
+    from deeptab.core.exceptions import InvalidParamError
+
+    with pytest.raises(InvalidParamError, match="non-numeric"):
+        _fit_with_a_categorical_column_passed_through(estimator_name, "city")
+
+
+def test_fit_with_feature_preprocessing_none_names_the_column_an_embedding_cannot_use():
+    """A model that embeds its features cannot size an embedding for raw integer codes."""
+    with pytest.raises(ValueError, match="'tier' has no category count"):
+        _fit_with_a_categorical_column_passed_through("FTTransformerRegressor", "tier")
+
+
+def test_fit_with_feature_preprocessing_none_keeps_integer_codes_for_models_without_embeddings():
+    """A model that reads its features directly keeps training on the raw integer codes."""
+    model, features = _fit_with_a_categorical_column_passed_through("MLPRegressor", "tier")
+    assert np.isfinite(np.asarray(model.predict(features))).all()
