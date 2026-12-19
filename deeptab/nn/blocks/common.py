@@ -776,7 +776,14 @@ class EmbeddingLayer(nn.Module):
 
         Parameters
         ----------
-        data: tuple of lists of tensors
+        num_features : list of torch.Tensor or None
+            One tensor per numerical feature. An empty list or ``None`` means
+            the table has no numerical features; every ``embedding_type`` then
+            embeds only the categorical and external embedding features.
+        cat_features : list of torch.Tensor or None
+            One tensor per categorical feature.
+        emb_features : list of torch.Tensor
+            One tensor per external embedding feature.
 
         Returns
         -------
@@ -815,8 +822,10 @@ class EmbeddingLayer(nn.Module):
         if self.embedding_type == "plr":
             # check pre-processing type compatibility with plr
             self.check_plr_embedding_compatibility(self.feature_info)
-            # For PLR, pass all numerical features together
-            if num_features is not None:
+            # For PLR, pass all numerical features together. A table without
+            # numerical columns passes an empty list, which cannot be stacked;
+            # PLR then adds no tokens, like the other embedding types.
+            if num_features is not None and len(num_features) > 0:
                 num_features = torch.stack(num_features, dim=1).squeeze(
                     -1
                 )  # Stack features along the feature dimension

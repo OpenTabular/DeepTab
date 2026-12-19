@@ -19,6 +19,8 @@ from sklearn.metrics import r2_score
 from sklearn.model_selection import train_test_split
 
 from deeptab import set_seed
+from deeptab.configs import FTTransformerConfig, MLPConfig, TabMConfig
+from deeptab.configs.experimental.modernnca_config import ModernNCAConfig
 from deeptab.models import (
     ENODELSS,
     MLPLSS,
@@ -697,6 +699,27 @@ def test_fit_predict_with_only_categorical_features(cls, all_categorical_data):
     integer-typed; the non-embedding forward path must still accept it."""
     X_train, X_test, y_train, _y_test = all_categorical_data
     model = cls()
+    model.fit(X_train, y_train, **FIT_KWARGS)
+    preds = model.predict(X_test)
+    assert preds.shape == (len(X_test),)
+
+
+@pytest.mark.parametrize(
+    ("cls", "config"),
+    [
+        (FTTransformerClassifier, FTTransformerConfig(embedding_type="plr")),
+        (MLPClassifier, MLPConfig(use_embeddings=True, embedding_type="plr")),
+        (TabMClassifier, TabMConfig(use_embeddings=True, embedding_type="plr")),
+        # ModernNCA embeds with PLR by default once embeddings are enabled.
+        (ModernNCAClassifier, ModernNCAConfig(use_embeddings=True)),
+    ],
+    ids=["fttransformer", "mlp", "tabm", "modernnca-default"],
+)
+def test_fit_predict_with_plr_embeddings_and_only_categorical_features(cls, config, all_categorical_data):
+    """PLR embeds numerical features only; a table without any must still fit."""
+    X_train, X_test, y_train, _y_test = all_categorical_data
+    assert config.embedding_type == "plr"
+    model = cls(model_config=config)
     model.fit(X_train, y_train, **FIT_KWARGS)
     preds = model.predict(X_test)
     assert preds.shape == (len(X_test),)

@@ -398,6 +398,15 @@ class TestEmbeddingLayer:
         out = layer([torch.randn(B, 1)] * 3, [], [])
         assert out.shape == (B, 3, 16)
 
+    @pytest.mark.parametrize("use_cls", [False, True])
+    def test_plr_without_numerical_features_embeds_the_other_features(self, use_cls):
+        """PLR only embeds numerical features, so a table without any needs none."""
+        emb_info = {"e0": {"dimension": 8, "preprocessing": ""}}
+        layer = EmbeddingLayer({}, _cat_info(2), emb_info, _emb_cfg(embedding_type="plr", use_cls=use_cls))
+        out = layer([], [torch.randint(0, 5, (B,))] * 2, [torch.randn(B, 8)])
+        assert out.shape == (B, 3 + int(use_cls), 16)
+        assert layer.n_tokens == out.shape[1]
+
     @pytest.mark.parametrize(
         "config_factory",
         [
