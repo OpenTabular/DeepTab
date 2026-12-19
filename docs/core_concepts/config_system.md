@@ -526,6 +526,8 @@ model = MambularClassifier(
 model.set_params(model_config__d_model=128, trainer_config__lr=1e-3)
 ```
 
+`set_params()` and attribute assignment (`model.trainer_config.lr = 1e-3`) change fields without the checks the constructor runs. Before they train, `fit()` and `build_model()` check every changed field of the model and trainer config again. An invalid value such as `trainer_config__max_epochs=0` then raises the same `InvalidParamError` as `TrainerConfig(max_epochs=0)`, and a previously fitted model stays usable. `PreprocessingConfig` changes are checked when the estimator rebuilds its preprocessor from them, which `set_params()` does at once.
+
 ## Practical Guidance
 
 Start with a small model and explicit trainer settings. Add preprocessing and architecture search only after the baseline runs end to end.
