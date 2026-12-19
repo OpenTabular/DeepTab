@@ -301,6 +301,13 @@ class PreprocessingConfig(BaseEstimator):
         that replaces ``numerical_method``/``categorical_method`` for that
         column only (e.g. ``{"age": "cubicspline", "city": "pretrained"}``).
         Columns absent from the mapping fall back to the global defaults.
+        ``"none"`` passes a column through unchanged. Mapping a string column
+        that is detected as categorical to ``"none"`` raises
+        ``InvalidParamError`` at fit time, as ``categorical_method="none"``
+        does at construction. An integer column that is detected as
+        categorical is passed through as raw codes, which the models that
+        embed their features cannot use; they raise a ``ValueError`` that
+        names the column.
     task : str or None, default=None
         Task type for task-aware transformations (``"regression"`` or
         ``"classification"``). The task resolved from the estimator's own type

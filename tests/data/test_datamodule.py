@@ -897,3 +897,91 @@ def test_preprocessing_target_handles_constant_target_rows():
 
     reduced = _preprocessing_target(np.tile([0.2, 0.3, 0.5], (8, 1)))
     np.testing.assert_allclose(reduced, np.zeros(8), atol=1e-12)
+
+
+def _feature_preprocessing_frame():
+    rng = np.random.default_rng(0)
+    frame = pd.DataFrame(
+        {
+            "amount": rng.normal(size=60),
+            "city": rng.choice(["x", "y", "z"], size=60),
+            "tier": rng.choice([10, 20, 30], size=60),
+        }
+    )
+    return frame, frame["amount"].to_numpy()
+
+
+def _categorical_none_data_module(column):
+    from deeptab.configs import PreprocessingConfig
+    from deeptab.core.preprocessing import build_preprocessor
+
+    # With three distinct values, cat_cutoff=0.1 makes the integer column categorical.
+    config = PreprocessingConfig(feature_preprocessing={column: "none"}, output_dim=4, cat_cutoff=0.1)
+    return TabularDataModule(
+        preprocessor=build_preprocessor(config, task="regression"),
+        batch_size=16,
+        shuffle=False,
+        regression=True,
+        random_state=0,
+    )
+
+
+def test_feature_preprocessing_none_on_a_string_categorical_column_is_rejected():
+    """'none' leaves strings that cannot become tensors, so the data module rejects the column by name."""
+    from deeptab.core.exceptions import InvalidParamError
+
+    X, y = _feature_preprocessing_frame()
+    dm = _categorical_none_data_module("city")
+    with pytest.raises(InvalidParamError, match=r"feature_preprocessing = \{'city': 'none'\}"):
+        dm.preprocess_data(X, y, random_state=0)
+
+
+def test_feature_preprocessing_none_passes_an_integer_categorical_column_through():
+    """Integer codes are usable as they are, so 'none' keeps passing them through unchanged."""
+    X, y = _feature_preprocessing_frame()
+    dm = _categorical_none_data_module("tier")
+    dm.preprocess_data(X, y, random_state=0)
+    dm.setup("fit")
+
+    cat_feature_info, X_train = dm.cat_feature_info, dm.X_train
+    assert cat_feature_info is not None
+    assert isinstance(X_train, pd.DataFrame)
+    assert cat_feature_info["tier"]["categories"] is None
+    assert cat_feature_info["tier"]["dimension"] == 1
+    transformed: Any = dm.preprocessor.transform(X_train)
+    np.testing.assert_array_equal(np.asarray(transformed["cat_tier"]).ravel(), X_train["tier"].to_numpy())
+
+
+@pytest.mark.parametrize(
+    "overrides, raw_column",
+    [
+        ({"amount": "none"}, "amount"),
+        ({"tier": "none", "treat_all_integers_as_numerical": True}, "tier"),
+    ],
+)
+def test_feature_preprocessing_none_passes_numerical_columns_through(overrides, raw_column):
+    """'none' stays valid for numerical columns, including integers kept numerical."""
+    from deeptab.configs import PreprocessingConfig
+    from deeptab.core.preprocessing import build_preprocessor
+
+    X, y = _feature_preprocessing_frame()
+    treat_integers = overrides.pop("treat_all_integers_as_numerical", None)
+    config = PreprocessingConfig(
+        feature_preprocessing=overrides, output_dim=4, cat_cutoff=0.1, treat_all_integers_as_numerical=treat_integers
+    )
+    dm = TabularDataModule(
+        preprocessor=build_preprocessor(config, task="regression"),
+        batch_size=16,
+        shuffle=False,
+        regression=True,
+        random_state=0,
+    )
+    dm.preprocess_data(X, y, random_state=0)
+    dm.setup("fit")
+
+    num_feature_info, X_train = dm.num_feature_info, dm.X_train
+    assert num_feature_info is not None
+    assert X_train is not None
+    assert num_feature_info[raw_column]["dimension"] == 1
+    raw_values = dm.preprocessor.transform(X_train)[f"num_{raw_column}"]
+    np.testing.assert_allclose(np.asarray(raw_values, dtype=float).ravel(), X_train[raw_column].to_numpy())
