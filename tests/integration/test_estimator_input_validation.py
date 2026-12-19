@@ -207,8 +207,8 @@ class TestIntegerColumnLabels:
         _, expected = self._fit_predict(features.rename(columns=str), targets)
         np.testing.assert_allclose(predictions, expected, rtol=1e-5)
 
-    @pytest.mark.parametrize("as_array", [True, False], ids=["numpy", "integer-labelled-frame"])
-    def test_feature_preprocessing_integer_keys_name_integer_labelled_columns(self, as_array):
+    @pytest.mark.parametrize("container", ["numpy", "frame-labelled-0-to-n", "frame-with-other-labels"])
+    def test_feature_preprocessing_integer_keys_name_columns_by_position(self, container):
         from deeptab.configs import PreprocessingConfig, TrainerConfig
         from deeptab.models import MLPRegressor
 
@@ -228,7 +228,13 @@ class TestIntegerColumnLabels:
             assert feature_info is not None
             return [(info["preprocessing"], info["dimension"]) for info in feature_info.values()]
 
-        features = data.to_numpy() if as_array else data
+        # A frame whose labels are not all strings is used by position, like an
+        # array, so the keys are positions whatever labels the frame carries.
+        features = {
+            "numpy": data.to_numpy(),
+            "frame-labelled-0-to-n": data,
+            "frame-with-other-labels": data.set_axis([7, 5, 6], axis=1),
+        }[container]
         by_integer = fitted_preprocessing(features, {0: "none", 2: "minmax"})
         by_string = fitted_preprocessing(data.rename(columns=str), {"0": "none", "2": "minmax"})
         assert by_integer == by_string
