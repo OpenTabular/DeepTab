@@ -56,6 +56,12 @@ consistently throughout the search. User callbacks are preserved; an internal
 callback sets pruning only for trials, without modifying the supplied callback
 list or attaching trial pruning to the final fit.
 
+Seeding follows the same rule. A `random_state` passed to `optimize_hparams()`
+takes precedence over the constructor's, as it does in `fit()`, and the chosen
+seed drives every fit and the Bayesian optimizer itself. A seeded search on the
+same data and hardware therefore proposes the same trials and returns the same
+winner when repeated.
+
 HPO explicitly rebuilds the baseline, trials, and final winner. It does not
 continue a prior `pretrain()` warm start; the existing fit warning is emitted
 when pretrained embeddings are discarded.
@@ -476,7 +482,7 @@ same values to `get_search_space()` and printing the result, exactly as in the
 - **Always pass a validation split.** The objective is measured on `X_val`/`y_val`. Without it the search cannot judge generalization.
 - **Start small, then scale.** Use `time=10` to `time=15` while iterating on the space, then raise `time` for the final run.
 - **Tune pruning to your patience.** Lowering `prune_epoch` prunes sooner and cheaper but risks discarding slow starters; raising it is safer but costs more.
-- **Reproducibility.** The optimizer uses the estimator's `random_state`, not a hardcoded seed. Set it when constructing the estimator; `None` leaves the search unseeded. Model-training randomness is separate, so also control training seeds and deterministic runtime settings when reproducibility matters.
+- **Reproducibility.** The optimizer uses the seed of the search, not a hardcoded one: a `random_state` passed to `optimize_hparams()`, or else the estimator's `random_state`. With neither, the search is unseeded. Model-training randomness is separate, so also control training seeds and deterministic runtime settings when reproducibility matters.
 - **Keep the test set sacred.** Select on validation, report on test, once.
 
 ## Next Steps

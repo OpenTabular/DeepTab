@@ -565,7 +565,8 @@ into a stricter threshold.
 
 Pruning uses zero-based training epoch indices. Sanity checks and standalone
 validation do not enter training validation history. The search optimizer uses
-the estimator's `random_state`; training randomness needs its own controls.
+the `random_state` passed to `optimize_hparams()`, or else the estimator's
+`random_state`: the same seed that every fit of the search uses.
 See [Hyperparameter Optimization](../tutorials/hpo) for examples and details.
 
 ## Reproducibility

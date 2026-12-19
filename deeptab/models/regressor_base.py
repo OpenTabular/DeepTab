@@ -499,7 +499,9 @@ class SklearnBaseRegressor(RegressorMixin, SklearnBase):
         prune_epoch : int
             The specific epoch to prune by when prune_by_epoch is True.
         **optimize_kwargs : dict
-            Additional keyword arguments passed to the fit method.
+            Additional keyword arguments passed to the fit method. A
+            ``random_state`` given here seeds every fit of the search and the
+            Bayesian optimizer, overriding the constructor's ``random_state``.
 
         Returns
         -------
