@@ -398,6 +398,30 @@ class TestEmbeddingLayer:
         out = layer([torch.randn(B, 1)] * 3, [], [])
         assert out.shape == (B, 3, 16)
 
+    @pytest.mark.parametrize("use_cls", [False, True])
+    def test_plr_without_numerical_features_embeds_the_categorical_features(self, use_cls):
+        """PLR only embeds numerical features, so a table without any needs none."""
+        layer = EmbeddingLayer({}, _cat_info(2), {}, _emb_cfg(embedding_type="plr", use_cls=use_cls))
+        out = layer([], [torch.randint(0, 5, (B,))] * 2, [])
+        assert out.shape == (B, 2 + int(use_cls), 16)
+        assert layer.n_tokens == out.shape[1]
+
+    def test_plr_layer_built_with_numerical_features_rejects_a_batch_without_them(self):
+        """Skipping PLR depends on the layer's schema, not on the batch: missing input must not pass."""
+        layer = EmbeddingLayer(_num_info(3), _cat_info(2), {}, _emb_cfg(embedding_type="plr"))
+        with pytest.raises(RuntimeError):
+            layer([], [torch.randint(0, 5, (B,))] * 2, [])
+
+    @pytest.mark.parametrize("embedding_type", ["linear", "ndt", "plr"])
+    @pytest.mark.parametrize("numerical", [None, [], "tensors"])
+    def test_layer_built_without_numerical_features_ignores_numerical_input(self, embedding_type, numerical):
+        """TabTransformer builds such a layer and hands it the whole batch in encode() and pretraining."""
+        layer = EmbeddingLayer({}, _cat_info(2), {}, _emb_cfg(embedding_type=embedding_type))
+        if numerical == "tensors":
+            numerical = [torch.randn(B, 1)] * 3
+        out = layer(numerical, [torch.randint(0, 5, (B,))] * 2, [])
+        assert out.shape == (B, 2, 16)
+
     @pytest.mark.parametrize(
         "config_factory",
         [
