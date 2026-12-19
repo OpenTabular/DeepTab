@@ -287,6 +287,29 @@ class TestPreprocessingScaling:
         with pytest.warns(ConfigWarning, match=rf"scaling='{scaling}' has no effect with numerical_method='{method}'"):
             PreprocessingConfig(numerical_method=method, scaling=scaling, output_dim=4)
 
+    def test_scaler_used_by_a_per_column_method_does_not_warn(self):
+        """A per-column method other than "none" still runs the scaler for its column."""
+        from pretab.preprocessor import Preprocessor
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ConfigWarning)
+            config = PreprocessingConfig(
+                numerical_method="none", scaling="minmax", feature_preprocessing={"amount": "ple"}, output_dim=4
+            )
+        rng = np.random.default_rng(0)
+        frame = pd.DataFrame({"amount": rng.normal(size=60), "raw": rng.normal(size=60)})
+        preprocessor = Preprocessor(**config.to_preprocessor_kwargs(), task="regression")
+        preprocessor.fit(frame, rng.normal(size=60))
+        steps = {name: info["preprocessing"] for name, info in preprocessor.get_feature_info(verbose=False)[0].items()}
+        assert "minmax" in steps["amount"]
+        assert "minmax" not in steps["raw"]
+
+    def test_scaler_with_only_none_per_column_methods_still_warns(self):
+        with pytest.warns(ConfigWarning, match="has no effect"):
+            PreprocessingConfig(
+                numerical_method="none", scaling="minmax", feature_preprocessing={"amount": "none"}, output_dim=4
+            )
+
     @pytest.mark.parametrize("scaling", [None, "none"])
     def test_numerical_method_none_without_a_scaler_does_not_warn(self, scaling):
         with warnings.catch_warnings():

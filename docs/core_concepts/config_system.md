@@ -239,7 +239,7 @@ To see which representations PreTab supports before choosing `numerical_method` 
 
 ### Running with no numerical preprocessing
 
-Set `numerical_method="none"` to skip the scaling, binning and PLE transforms and feed near-raw numerical values to the network. Leaving `numerical_method` at `None` does not do this: `None` keeps PreTab's default representation, which is PLE unless a `preset` chooses another. `scaling` has no effect with `numerical_method="none"`; setting it to a scaler emits a `ConfigWarning`. To scale the columns and do nothing else, set `numerical_method="standardization"` or `"minmax"` instead.
+Set `numerical_method="none"` to skip the scaling, binning and PLE transforms and feed near-raw numerical values to the network. Leaving `numerical_method` at `None` does not do this: `None` keeps PreTab's default representation, which is PLE unless a `preset` chooses another. `scaling` has no effect on columns whose method is `"none"`. With `numerical_method="none"` and no `feature_preprocessing` entry that names another method, no column is scaled, so setting a scaler emits a `ConfigWarning`. To scale the columns and do nothing else, set `numerical_method="standardization"` or `"minmax"` instead.
 
 ```python
 prep = PreprocessingConfig(

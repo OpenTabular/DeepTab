@@ -338,7 +338,9 @@ class PreprocessingConfig(BaseEstimator):
         out. Other transforms, such as ``"robust"`` or ``"quantile"``, are
         numerical methods: set them through ``numerical_method``. The step is
         skipped when it would repeat the numerical method, and it has no
-        effect with ``numerical_method="none"``, which emits a
+        effect on columns whose method is ``"none"``. With
+        ``numerical_method="none"`` and no ``feature_preprocessing`` entry
+        that names another method, no column is scaled, which emits a
         ``ConfigWarning``.
     feature_preprocessing : dict[str, str] or None, default=None
         Per-column preprocessing override, mapping a column name to a method
@@ -517,10 +519,16 @@ class PreprocessingConfig(BaseEstimator):
             "scaling_strategy", self.scaling_strategy, "scaling", self.scaling
         )
         # PreTab leaves the scaling step out for numerical_method="none", so a
-        # scaler requested alongside it would silently do nothing.
-        if _canonical_scaling(self._resolved_numerical_method) == "none" and _canonical_scaling(
-            self._resolved_scaling
-        ) in {"standardization", "minmax"}:
+        # scaler requested alongside it would silently do nothing. A per-column
+        # method other than "none" can still use the scaler for its column.
+        scaler_reaches_a_column = any(
+            _canonical_scaling(method) != "none" for method in (self.feature_preprocessing or {}).values()
+        )
+        if (
+            _canonical_scaling(self._resolved_numerical_method) == "none"
+            and _canonical_scaling(self._resolved_scaling) in {"standardization", "minmax"}
+            and not scaler_reaches_a_column
+        ):
             warn_config(
                 f"PreprocessingConfig: scaling={self._resolved_scaling!r} has no effect with "
                 f"numerical_method={self._resolved_numerical_method!r}, which passes numerical columns "
