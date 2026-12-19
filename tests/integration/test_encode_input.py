@@ -8,7 +8,7 @@ import pytest
 import torch
 
 from deeptab.configs import FTTransformerConfig, TrainerConfig
-from deeptab.core.exceptions import ColumnCountError, ColumnNameError
+from deeptab.core.exceptions import ColumnCountError, ColumnDtypeError, ColumnNameError, DuplicateColumnsError
 from deeptab.models import FTTransformerClassifier, FTTransformerLSS, FTTransformerRegressor
 
 pytestmark = pytest.mark.integration
@@ -77,8 +77,17 @@ def test_encode_coerces_its_input_like_predict(model_class, column, tmp_path):
         (lambda frame: frame[["a"]], ColumnCountError),
         (lambda frame: frame.rename(columns={"b": "c"}), ColumnNameError),
         (lambda frame: frame[["b", "a"]], ColumnNameError),
+        (lambda frame: frame.assign(a=pd.Timestamp("2024-01-01")), ColumnDtypeError),
+        (lambda frame: frame.set_axis(["a", "a"], axis=1), DuplicateColumnsError),
     ],
-    ids=["extra-column", "missing-column", "renamed-column", "reordered-columns"],
+    ids=[
+        "extra-column",
+        "missing-column",
+        "renamed-column",
+        "reordered-columns",
+        "datetime-column",
+        "duplicate-labels",
+    ],
 )
 def test_encode_rejects_the_columns_predict_rejects(model_class, change, error, tmp_path):
     features, _ = _frames("category")

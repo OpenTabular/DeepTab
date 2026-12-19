@@ -791,14 +791,19 @@ class SklearnBaseLSS(SklearnBase):
         Raises
         ------
         ValueError
-            If the model or data module is not fitted, or the backbone has
-            no supported contextualizing block.
+            If the model or data module is not fitted, the backbone has no
+            supported contextualizing block, or *X* is one-dimensional.
         AttributeError
             If the backbone has no embedding layer.
         deeptab.core.exceptions.ColumnCountError
             If the number of columns differs from ``n_features_in_``.
         deeptab.core.exceptions.ColumnNameError
             If the column names differ from ``feature_names_in_``.
+        deeptab.core.exceptions.DataError
+            For any other input that ``predict`` rejects: an empty table
+            (``EmptyDataError``), duplicate column names
+            (``DuplicateColumnsError``) or a column of an unsupported dtype,
+            such as datetime (``ColumnDtypeError``).
 
         Notes
         -----

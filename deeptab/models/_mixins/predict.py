@@ -193,11 +193,17 @@ class _PredictMixin:
         ------
         ValueError
             If the model has not been fitted, lacks an embedding layer, or
-            has no supported contextualizing block.
+            has no supported contextualizing block, or if *X* is
+            one-dimensional.
         deeptab.core.exceptions.ColumnCountError
             If the number of columns differs from ``n_features_in_``.
         deeptab.core.exceptions.ColumnNameError
             If the column names differ from ``feature_names_in_``.
+        deeptab.core.exceptions.DataError
+            For any other input that ``predict`` rejects: an empty table
+            (``EmptyDataError``), duplicate column names
+            (``DuplicateColumnsError``) or a column of an unsupported dtype,
+            such as datetime (``ColumnDtypeError``).
 
         Notes
         -----
