@@ -207,6 +207,40 @@ class TestIntegerColumnLabels:
         _, expected = self._fit_predict(features.rename(columns=str), targets)
         np.testing.assert_allclose(predictions, expected, rtol=1e-5)
 
+    @pytest.mark.parametrize("container", ["numpy", "frame-labelled-0-to-n", "frame-with-other-labels"])
+    def test_feature_preprocessing_integer_keys_name_columns_by_position(self, container):
+        from deeptab.configs import PreprocessingConfig, TrainerConfig
+        from deeptab.models import MLPRegressor
+
+        rng = np.random.default_rng(0)
+        data = pd.DataFrame(rng.normal(size=(96, 3)))
+        targets = data[0].to_numpy() * 2 + data[2].to_numpy()
+
+        def fitted_preprocessing(features, overrides):
+            model = MLPRegressor(
+                preprocessing_config=PreprocessingConfig(feature_preprocessing=overrides, output_dim=4),
+                trainer_config=TrainerConfig(max_epochs=1, batch_size=32),
+                random_state=0,
+            )
+            model.fit(features, targets, accelerator="cpu", logger=False, enable_progress_bar=False)
+            assert model._data_module is not None
+            feature_info = model._data_module.num_feature_info
+            assert feature_info is not None
+            return [(info["preprocessing"], info["dimension"]) for info in feature_info.values()]
+
+        # A frame whose labels are not all strings is used by position, like an
+        # array, so the keys are positions whatever labels the frame carries.
+        features = {
+            "numpy": data.to_numpy(),
+            "frame-labelled-0-to-n": data,
+            "frame-with-other-labels": data.set_axis([7, 5, 6], axis=1),
+        }[container]
+        by_integer = fitted_preprocessing(features, {0: "none", 2: "minmax"})
+        by_string = fitted_preprocessing(data.rename(columns=str), {"0": "none", "2": "minmax"})
+        assert by_integer == by_string
+        # Only the column without an override keeps the default, multi-column encoding.
+        assert [dimension for _, dimension in by_integer] == [1, 4, 1]
+
     def test_reordered_integer_labels_keep_column_types(self):
         rng = np.random.default_rng(0)
         colours = np.array(["red", "green", "blue"])

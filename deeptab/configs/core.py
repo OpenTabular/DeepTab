@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import numbers
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields
@@ -300,6 +301,10 @@ class PreprocessingConfig(BaseEstimator):
         Per-column preprocessing override, mapping a column name to a method
         that replaces ``numerical_method``/``categorical_method`` for that
         column only (e.g. ``{"age": "cubicspline", "city": "pretrained"}``).
+        The columns of a NumPy array, and of a DataFrame whose labels are
+        not all strings, are used by position and named by the integer keys
+        ``0..n-1`` (e.g. ``{0: "none"}`` for the first column), whatever
+        labels such a frame carries.
         Columns absent from the mapping fall back to the global defaults.
     task : str or None, default=None
         Task type for task-aware transformations (``"regression"`` or
@@ -326,7 +331,7 @@ class PreprocessingConfig(BaseEstimator):
     numerical_preprocessing: str | None = None
     categorical_preprocessing: str | None = None
     n_bins: int | None = None
-    feature_preprocessing: dict[str, str] | None = None
+    feature_preprocessing: dict[str | int, str] | None = None
     use_decision_tree_bins: bool | None = None
     binning_strategy: str | None = None
     task: str | None = None
@@ -421,12 +426,15 @@ class PreprocessingConfig(BaseEstimator):
                 )
             valid_feature_methods = (_VALID_NUMERICAL_PREPROCESSING | _VALID_CATEGORICAL_METHOD) - {None}
             for column, method in self.feature_preprocessing.items():
-                if not isinstance(column, str):
+                # Integer keys name columns by position: the data layer
+                # relabels a NumPy array's columns, and those of a frame whose
+                # labels are not all strings, to 0..n-1.
+                if isinstance(column, bool) or not isinstance(column, str | numbers.Integral):
                     raise invalid_param_error(
                         "PreprocessingConfig",
                         "feature_preprocessing",
                         {column: method},
-                        "each key must be a column name (str)",
+                        "each key must be a column name (str) or an integer column position",
                     )
                 if method not in valid_feature_methods:
                     raise invalid_param_error(
