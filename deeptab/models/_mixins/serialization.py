@@ -60,6 +60,10 @@ class _SerializationMixin:
         classes (when available), and package versions for debugging
         reloads across environments. Constructor model, preprocessing, and
         trainer configs and the constructor seed are retained for refitting.
+        The architecture and preprocessing metadata describe the fitted network
+        and preprocessor, also when :meth:`set_params` changed the configs
+        after :meth:`fit`; the configs retained for refitting are the current
+        ones that :meth:`get_params` reports.
         Candidate-aware models also retain transformed training features and
         targets as detached CPU tensors. Their artifacts contain training-derived
         data and grow with the candidate bank; protect them accordingly.
@@ -203,7 +207,9 @@ class _SerializationMixin:
 
         obj._task_model = obj._task_model_factory.create(
             model_class=bundle["model_class"],
-            config=bundle["config"],
+            # The config the saved weights were trained with; artifacts written
+            # before it was stored separately only have the estimator's config.
+            config=bundle.get("network_config", bundle["config"]),
             feature_information=(
                 bundle["feature_info"]["num"],
                 bundle["feature_info"]["cat"],

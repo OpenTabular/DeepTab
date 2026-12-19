@@ -1,3 +1,4 @@
+import copy
 import time
 import warnings
 from collections.abc import Callable
@@ -278,6 +279,11 @@ class SklearnBaseLSS(SklearnBase):
             scheduler_frequency=tc.scheduler_frequency,
             no_weight_decay_for_bias_and_norm=tc.no_weight_decay_for_bias_and_norm,
         )
+        # Remember what this network was built from: set_params() may change
+        # the configs before save(), which must still describe this network
+        # and the preprocessor it was trained with.
+        self._built_config = copy.deepcopy(self.config)
+        self._built_preprocessor_kwargs = dict(self._preprocessor_kwargs)
 
         self._built = True
         self._estimator = self._task_model.estimator
@@ -825,6 +831,10 @@ class SklearnBaseLSS(SklearnBase):
         metadata, distribution family, classifier classes for
         categorical LSS models, and package versions for debugging
         reloads across environments.
+        The architecture and preprocessing metadata describe the fitted network
+        and preprocessor, also when :meth:`set_params` changed the configs
+        after :meth:`fit`; the configs retained for refitting are the current
+        ones that :meth:`get_params` reports.
 
         The bundle is built by :func:`~deeptab.core.serialization.build_save_bundle`,
         which is the single source of truth for artifact structure across all
@@ -948,7 +958,7 @@ class SklearnBaseLSS(SklearnBase):
 
         obj._task_model = TaskModel(
             model_class=bundle["model_class"],
-            config=bundle["config"],
+            config=bundle.get("network_config", bundle["config"]),
             feature_information=(
                 bundle["feature_info"]["num"],
                 bundle["feature_info"]["cat"],

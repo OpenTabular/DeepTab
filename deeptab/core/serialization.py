@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import platform
 import warnings
 from dataclasses import fields, is_dataclass
@@ -515,6 +516,9 @@ def build_save_bundle(
       :func:`build_artifact_metadata`, including architecture, feature schema,
       preprocessing, task, and version information.
     * ``task_model_state_dict`` — the Lightning module weights.
+    * ``network_config`` — the model config the network was built with, which
+      ``load()`` rebuilds it from. ``config`` holds the estimator's current
+      config, which :meth:`set_params` may have changed after ``fit()``.
     * ``loss_fct`` — the fitted loss module (or ``None`` for LSS models, whose
       loss is derived from ``family``), so the exact loss the model was
       trained with (including any class weights) is restored on load instead
@@ -563,14 +567,24 @@ def build_save_bundle(
     fitted_preprocessor = getattr(estimator._data_module, "preprocessor", None)
     if fitted_preprocessor is None:
         fitted_preprocessor = estimator._preprocessor
+    # Likewise, set_params() may have changed the model config or preprocessing
+    # settings since the network was built. The weights and the metadata need
+    # the values the network was built with; the estimator's own parameters
+    # are saved below as they are, for get_params(), clone() and refitting.
+    network_config = getattr(estimator, "_built_config", None)
+    if network_config is None:
+        network_config = estimator.config
+    network_preprocessor_kwargs = getattr(estimator, "_built_preprocessor_kwargs", None)
+    if network_preprocessor_kwargs is None:
+        network_preprocessor_kwargs = getattr(estimator, "_preprocessor_kwargs", {})
 
     artifact_metadata = build_artifact_metadata(
         estimator=estimator,
         model_class=type(estimator._estimator),
-        config=estimator.config,
+        config=network_config,
         data_module=estimator._data_module,
         preprocessor=fitted_preprocessor,
-        preprocessor_kwargs=getattr(estimator, "_preprocessor_kwargs", {}),
+        preprocessor_kwargs=network_preprocessor_kwargs,
         task=task,
         regression=estimator._data_module.regression,
         lss=lss,
@@ -590,6 +604,7 @@ def build_save_bundle(
     bundle = {
         "_class": type(estimator),
         "config": estimator.config,
+        "network_config": network_config,
         "config_kwargs": estimator._config_kwargs,
         "model_config": estimator.model_config,
         "preprocessing_config": estimator.preprocessing_config,
@@ -657,6 +672,8 @@ def restore_base_state(obj: Any, bundle: dict[str, Any]) -> None:
 
     * Core config and preprocessor state (``config``, ``preprocessor``,
       ``preprocessor_kwargs``, ``optimizer_type``, ``optimizer_kwargs``).
+    * The config and preprocessor kwargs the saved network was built with
+      (``network_config``; artifacts without it fall back to ``config``).
     * Fitted-state flags (``built``, ``is_fitted_``).
     * Config API attributes (``model_config``, ``preprocessing_config``,
       ``trainer_config``, ``random_state``).
@@ -695,6 +712,18 @@ def restore_base_state(obj: Any, bundle: dict[str, Any]) -> None:
         obj.trainer_config = TrainerConfig(**trainer_kwargs)
     obj.random_state = bundle.get("random_state")
     obj._preprocessor_arg_names = list(_PREPROCESSOR_ARG_NAMES)
+    # What the loaded network was built from, so saving it again describes it.
+    # It must be an object of its own: set_params() changes obj.config in place.
+    # An artifact written before network_config existed was built from its
+    # config, as was one whose estimator kept no record of its own.
+    network_config = bundle.get("network_config")
+    if network_config is None or network_config is bundle["config"]:
+        network_config = copy.deepcopy(bundle["config"])
+    obj._built_config = network_config
+    # An empty dict is a valid record (a default preprocessor), so only a
+    # missing one falls back to the estimator's current parameters.
+    fitted_kwargs = (bundle.get("preprocessing_metadata") or {}).get("kwargs")
+    obj._built_preprocessor_kwargs = dict(obj._preprocessor_kwargs if fitted_kwargs is None else fitted_kwargs)
 
 
 def restore_loaded_metadata(obj: Any, bundle: dict[str, Any]) -> None:
