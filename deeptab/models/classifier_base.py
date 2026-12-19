@@ -417,6 +417,10 @@ class SklearnBaseClassifier(ClassifierMixin, SklearnBase):
 
         Raises
         ------
+        deeptab.core.exceptions.UnsupportedParamError
+            If ``rebuild=False`` continues a model that was fitted with
+            ``sample_weight``. That holds for a model loaded from an artifact
+            too: the weights are not stored in it.
         ValueError
             If loss or sampling options are supplied while continuing an
             existing model without rebuilding it.

@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 import torch
 from lightning.pytorch.callbacks import Callback
-from torch.utils.data import SequentialSampler, WeightedRandomSampler
+from torch.utils.data import RandomSampler, SequentialSampler, WeightedRandomSampler
 
 from deeptab.configs import MambularConfig, MLPConfig, PreprocessingConfig, TrainerConfig
 from deeptab.configs.experimental.modernnca_config import ModernNCAConfig
@@ -584,7 +584,7 @@ def test_loaded_classifier_fitted_with_row_weights_rejects_continuation(tmp_path
 
 
 def test_artifact_without_a_sampling_mode_loads(tmp_path):
-    """Artifacts written before the sampling mode was stored load and sample uniformly."""
+    """Artifacts written before the sampling mode was stored load and continue with uniform sampling."""
     features = np.random.default_rng(17).normal(size=(48, 3)).astype(np.float32)
     labels = (features[:, 0] > 0).astype(int)
     model = MLPClassifier(
@@ -596,12 +596,25 @@ def test_artifact_without_a_sampling_mode_loads(tmp_path):
     path = str(tmp_path / "model.deeptab")
     model.save(path)
     bundle = torch.load(path, weights_only=False)
-    del bundle["sampler"]
+    # An artifact from before the sampling state was stored has neither entry.
+    for key in ("sampler", "sampled_with_row_weights"):
+        bundle.pop(key, None)
     torch.save(bundle, path)
 
     loaded = MLPClassifier.load(path)
     assert getattr(loaded._data_module, "sampler", None) is None
     np.testing.assert_array_equal(loaded.predict(features), model.predict(features))
+    capture = _ContinuationCapture()
+    loaded.fit(
+        features,
+        labels,
+        rebuild=False,
+        callbacks=[capture],
+        accelerator="cpu",
+        logger=False,
+        enable_progress_bar=False,
+    )
+    assert isinstance(capture.datamodule.train_dataloader().sampler, RandomSampler)
 
 
 def test_continuation_refreshes_targets_and_batch_size_without_replacing_weights(tmp_path):

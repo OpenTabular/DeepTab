@@ -63,6 +63,9 @@ class _SerializationMixin:
         Candidate-aware models also retain transformed training features and
         targets as detached CPU tensors. Their artifacts contain training-derived
         data and grow with the candidate bank; protect them accordingly.
+        A classifier's sampling mode (``balanced_sampler=True``) is stored for
+        continued training. Per-row sampling weights (``sample_weight``) are
+        not; the bundle only records that they were used.
 
         Parameters
         ----------
@@ -150,6 +153,14 @@ class _SerializationMixin:
         ValueError
             If required retrieval state is missing, malformed, or incompatible.
             Refit from the original data to replace older incomplete artifacts.
+
+        Notes
+        -----
+        A loaded classifier continues with the sampling mode of the saved fit
+        when it is trained further with ``fit(rebuild=False)``. Per-row
+        sampling weights are not part of the artifact, so a model saved after
+        a fit with ``sample_weight`` rejects ``fit(rebuild=False)``; fit it
+        with ``rebuild=True``.
 
         Warnings
         --------
