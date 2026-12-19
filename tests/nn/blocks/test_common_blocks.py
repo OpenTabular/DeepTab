@@ -796,11 +796,13 @@ class TestConvRNN:
         out, _ = rnn(torch.randn(B, S, 8))
         assert out.shape == (B, S, 8)
 
+    # mLSTM is left out: its block has a symmetric convolution of its own.
+    @pytest.mark.parametrize("model_type", ["RNN", "LSTM", "GRU", "sLSTM"])
     @pytest.mark.parametrize("dilation", [1, 2, 3])
-    def test_dilated_convolution_reads_only_earlier_positions(self, dilation):
+    def test_dilated_convolution_reads_only_earlier_positions(self, dilation, model_type):
         """The convolution in front of a recurrent layer reads no later token, whatever the dilation."""
         torch.manual_seed(0)
-        rnn = ConvRNN(_convrnn_cfg(dilation=dilation)).eval()
+        rnn = ConvRNN(_convrnn_cfg(model_type=model_type, dilation=dilation)).eval()
         inputs = torch.randn(B, S, 8)
         changed = inputs.clone()
         changed[:, -1] = torch.randn(B, 8)
