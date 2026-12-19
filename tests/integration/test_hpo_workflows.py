@@ -327,3 +327,45 @@ def test_seeded_search_still_draws_different_starting_points(monkeypatch, tmp_pa
         fit_options["random_state"] = 7
     model.optimize_hparams(features, features[:, 0], time=11, max_epochs=1, **fit_options)
     assert len(set(tried[:10])) == 10
+
+
+@pytest.mark.parametrize("flat_dropout", [None, 0.5])
+def test_tuned_configuration_is_reported_after_an_earlier_search_failed(monkeypatch, tmp_path, flat_dropout):
+    """A search that fails leaves its fixed values on the config; the next search still reports them."""
+    from sklearn.base import clone
+    from skopt.space import Categorical
+
+    import deeptab.models._mixins.hpo as hpo_module
+    from deeptab.models import MLPRegressor
+
+    def first_trial(objective, space, **options):
+        trial = [d.categories[0] if isinstance(d, Categorical) else d.low for d in space]
+        objective(trial)
+        return SimpleNamespace(x=trial)
+
+    monkeypatch.setattr(hpo_module, "gp_minimize", first_trial)
+    model = MLPRegressor(random_state=0)
+    if flat_dropout is not None:
+        model.set_params(dropout=flat_dropout)
+    features = np.random.default_rng(0).normal(size=(40, 3)).astype(np.float32)
+    options: dict[str, Any] = {
+        "time": 1,
+        "max_epochs": 1,
+        "fixed_params": {"dropout": 0.33, "use_glu": True},
+        "accelerator": "cpu",
+        "logger": False,
+        "enable_progress_bar": False,
+        "enable_model_summary": False,
+        "default_root_dir": str(tmp_path),
+    }
+    with pytest.raises(ValueError, match="inconsistent numbers of samples"):
+        model.optimize_hparams(features, features[:-1, 0], **options)
+
+    model.optimize_hparams(features, features[:, 0], **options)
+
+    assert model.config.dropout == 0.33
+    assert model.config.use_glu is True
+    params = model.get_params()
+    assert params["dropout"] == 0.33
+    assert params["use_glu"] is True
+    assert _config_snapshot(clone(model).config) == _config_snapshot(model.config)

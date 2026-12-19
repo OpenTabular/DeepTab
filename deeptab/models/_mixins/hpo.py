@@ -117,7 +117,6 @@ class _HyperparameterMixin:
         RuntimeError
             If no trial completes with a finite validation loss.
         """
-        initial_config = _config_values(self.config)
         param_names, param_space = get_search_space(
             self.config,
             fixed_params=fixed_params,
@@ -235,13 +234,13 @@ class _HyperparameterMixin:
             raise RuntimeError("No hyperparameter trial completed successfully")
 
         _apply_hyperparams(best_hparams)
-        self._expose_tuned_config(initial_config)
+        self._expose_tuned_config()
         self.fit(X, y, max_epochs=max_epochs, rebuild=True, **base_fit_kwargs)
 
         print("Best hyperparameters found:", best_hparams)
         return best_hparams
 
-    def _expose_tuned_config(self, initial_config: dict[str, Any]) -> None:
+    def _expose_tuned_config(self) -> None:
         """Report the configuration the search wrote onto ``config`` as estimator parameters.
 
         The search writes its fixed and winning values onto ``self.config``,
@@ -250,10 +249,11 @@ class _HyperparameterMixin:
         configs, its flat parameter overrides. Both are updated here, as
         ``set_params`` would update them.
 
-        Parameters
-        ----------
-        initial_config : dict
-            Field values of ``self.config`` before the search changed them.
+        An estimator constructed without configs starts from the default
+        config of its class, so its flat overrides are the fields that differ
+        from those defaults. Comparing with the defaults, not with the config
+        as it was when this search started, also reports values that an
+        earlier search wrote before it failed.
         """
         uses_configs = any(
             config is not None for config in (self.model_config, self.preprocessing_config, self.trainer_config)
@@ -266,11 +266,12 @@ class _HyperparameterMixin:
             if hasattr(self.model_config, "get_params"):
                 self._config_kwargs = self.model_config.get_params(deep=False)
             return
+        defaults = _config_values(type(self.config)())
         self._config_kwargs.update(
             {
                 name: value
                 for name, value in _config_values(self.config).items()
-                if name not in initial_config or not _same_value(value, initial_config[name])
+                if name in self._config_kwargs or name not in defaults or not _same_value(value, defaults[name])
             }
         )
 
@@ -280,11 +281,11 @@ def _config_values(config: Any) -> dict[str, Any]:
     return {field.name: getattr(config, field.name) for field in fields(config)}
 
 
-def _same_value(value: Any, initial: Any) -> bool:
-    """Return whether a config field still holds its value from before the search."""
-    if value is initial:
+def _same_value(value: Any, default: Any) -> bool:
+    """Return whether a config field holds its default value."""
+    if value is default:
         return True
     try:
-        return bool(value == initial)
+        return bool(value == default)
     except Exception:
         return False
