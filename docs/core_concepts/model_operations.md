@@ -408,6 +408,11 @@ custom quantiles, Tweedie power, or mixture size omitted by an older save cannot
 be recovered automatically. Categorical and Dirichlet width can fall back to the
 saved output count.
 
+A TabTransformer with exactly one numerical input stores a flag for its
+numerical path with the weights. Bundles without the flag load and predict as
+before. A bundle with the flag cannot be loaded by DeepTab 2.1.1 or earlier,
+which reports an unexpected key.
+
 ### Verifying a round-trip
 
 ```python
