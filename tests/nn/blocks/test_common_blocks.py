@@ -419,6 +419,29 @@ class TestEmbeddingLayer:
         out = layer([torch.randn(B, 1)], [], [])
         assert out.shape[0] == B
 
+    def test_ndt_embedding_trees_are_trained(self):
+        torch.manual_seed(0)
+        layer = EmbeddingLayer(_num_info(2), {}, {}, _emb_cfg(embedding_type="ndt"))
+        optimizer = torch.optim.SGD(layer.parameters(), lr=0.1)
+        before = [parameter.detach().clone() for parameter in layer.parameters()]
+        assert len(before) == 2  # one tree per numerical feature
+
+        out = layer([torch.randn(64, 1), torch.randn(64, 1)], [], [])
+        # The leaves of a tree sum to one, so weight them differently.
+        (out * torch.arange(16.0)).sum().backward()
+        optimizer.step()
+
+        for parameter, initial in zip(layer.parameters(), before, strict=True):
+            assert not torch.equal(parameter, initial)
+
+    def test_ndt_embedding_marks_one_leaf_per_feature(self):
+        torch.manual_seed(0)
+        layer = EmbeddingLayer(_num_info(2), {}, {}, _emb_cfg(embedding_type="ndt"))
+        out = layer([torch.randn(64, 1), torch.randn(64, 1)], [], [])
+        assert out.shape == (64, 2, 16)
+        one_hot = nn.functional.one_hot(out.argmax(dim=-1), 16).float()
+        torch.testing.assert_close(out, one_hot, atol=1e-6, rtol=0)
+
     def test_invalid_embedding_type_raises(self):
         with pytest.raises(ValueError):
             EmbeddingLayer(_num_info(2), {}, {}, _emb_cfg(embedding_type="invalid"))
