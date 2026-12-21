@@ -680,7 +680,7 @@ class EmbeddingLayer(nn.Module):
         if self.embedding_type == "ndt":
             self.num_embeddings = nn.ModuleList(
                 [
-                    NeuralEmbeddingTree(feature_info["dimension"], self.d_model)
+                    NeuralEmbeddingTree(feature_info["dimension"], self.d_model, temperature=0.1)
                     for feature_name, feature_info in num_feature_info.items()
                 ]
             )
