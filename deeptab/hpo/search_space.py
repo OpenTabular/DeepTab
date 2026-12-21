@@ -92,6 +92,11 @@ def get_search_space(
         "cat_encoding": Categorical(["int", "one-hot"]),
     }
 
+    # A head without hidden layers never reads these settings
+    if fixed_params.get("head_layer_size_length", 0) == 0 and "head_layer_sizes" not in custom_search_space:
+        for field in ("head_dropout", "head_skip_layers", "head_use_batch_norm"):
+            del search_space_mapping[field]
+
     # Apply custom search space overrides
     search_space_mapping.update(custom_search_space)
 

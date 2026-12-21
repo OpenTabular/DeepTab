@@ -1,5 +1,9 @@
 """Tests for search space."""
 
+import pytest
+
+HEAD_SETTINGS = {"head_dropout", "head_skip_layers", "head_use_batch_norm"}
+
 
 def test_get_search_space_importable():
     """get_search_space is importable from deeptab.hpo."""
@@ -103,3 +107,45 @@ def test_custom_norm_dimension_overrides_the_boolean_default():
 
     names, space = get_search_space(ResNetConfig(), custom_search_space={"norm": Categorical([True])})
     assert space[names.index("norm")].categories == (True,)
+
+
+@pytest.mark.parametrize("fixed_params", [None, {"dropout": 0.1}], ids=["default", "own fixed_params"])
+def test_head_settings_are_not_searched_without_hidden_head_layers(fixed_params):
+    """Without hidden layers the head is one linear layer, so its settings change nothing."""
+    from deeptab.configs import FTTransformerConfig
+    from deeptab.hpo import get_search_space
+
+    config = FTTransformerConfig()
+    names, _ = get_search_space(config, fixed_params=fixed_params)
+    assert config.head_layer_sizes == []
+    assert HEAD_SETTINGS.isdisjoint(names)
+    assert "attn_dropout" in names
+
+
+def test_head_settings_are_searched_with_hidden_head_layers():
+    from deeptab.configs import FTTransformerConfig
+    from deeptab.hpo import get_search_space
+
+    names, _ = get_search_space(FTTransformerConfig(), fixed_params={"head_layer_size_length": 2})
+    assert HEAD_SETTINGS <= set(names)
+
+
+def test_custom_search_space_can_still_add_a_head_setting():
+    from skopt.space import Real
+
+    from deeptab.configs import FTTransformerConfig
+    from deeptab.hpo import get_search_space
+
+    names, _ = get_search_space(FTTransformerConfig(), custom_search_space={"head_dropout": Real(0.0, 0.2)})
+    assert "head_dropout" in names
+
+
+def test_head_settings_are_searched_with_custom_head_layer_sizes():
+    from skopt.space import Categorical
+
+    from deeptab.configs import FTTransformerConfig
+    from deeptab.hpo import get_search_space
+
+    custom = {"head_layer_sizes": Categorical([(16,), (32, 16)])}
+    names, _ = get_search_space(FTTransformerConfig(), custom_search_space=custom)
+    assert {"head_dropout", "head_use_batch_norm"} <= set(names)
