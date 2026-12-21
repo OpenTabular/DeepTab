@@ -654,8 +654,16 @@ class SklearnBaseClassifier(ClassifierMixin, SklearnBase):
         needs_proba = any((getattr(fn, "name", None) in _PROBA_NAMES) for fn in metrics.values())
         needs_labels = any((getattr(fn, "name", None) not in _PROBA_NAMES) for fn in metrics.values())
 
-        probabilities = self.predict_proba(X, embeddings) if needs_proba else None
-        predictions = self.predict(X, embeddings) if needs_labels else None
+        if needs_proba and needs_labels:
+            # One inference pass is enough: the labels follow from the probabilities
+            X = self._validate_predict_input(X, method="predict_proba")
+            self._emit_event("predict_started", n_samples=len(X))
+            probabilities = self.predict_proba(X, embeddings)
+            predictions = self._labels_from_probabilities(probabilities)
+            self._emit_event("predict_completed")
+        else:
+            probabilities = self.predict_proba(X, embeddings) if needs_proba else None
+            predictions = self.predict(X, embeddings) if needs_labels else None
 
         proba_targets = self._probability_metric_targets(y_true) if needs_proba else y_true
 
@@ -713,6 +721,14 @@ class SklearnBaseClassifier(ClassifierMixin, SklearnBase):
         else:
             predictions = self.predict(X, embeddings)
             return metric_func(y, predictions)
+
+    def _labels_from_probabilities(self, probabilities):
+        """Return the labels ``predict`` gives for the output of ``predict_proba``."""
+        predicted_indices = probabilities.argmax(axis=1)
+        classes = getattr(self, "classes_", None)
+        if classes is not None and len(classes) > 0:
+            return classes[predicted_indices]
+        return predicted_indices
 
     def _probability_metric_targets(self, y_true):
         """Encode *y_true* to the ``classes_`` column indices of ``predict_proba``.
